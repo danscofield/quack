@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+  pull_request:
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins the nightly, components, and targets.
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Dependency graph has no filesystem or block-device crates
+        run: scripts/ci-checks.sh tree
+      - name: Build kernel ELF and UEFI image
+        run: |
+          cargo build --release --target aarch64-unknown-linux-musl -p quack-kernel --bin quack-kernel
+          cargo build --release --target aarch64-unknown-uefi -p quack-boot --bin quack-boot
+      - name: Image machine type is aarch64
+        run: scripts/ci-checks.sh elf
+      - name: Clippy (-D warnings)
+        run: scripts/ci-checks.sh clippy
+      - name: cargo deny
+        run: scripts/ci-checks.sh deny
+      - name: Tests
+        run: cargo test --workspace

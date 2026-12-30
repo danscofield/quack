@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = [
+    "quack-mem",
+    "quack-ena",
+    "quack-net",
+    "quack-http3",
+    "quack-service",
+    "quack-static",
+    "quack-counters",
+    "quack-stats",
+    "quack-log",
+    "quack-config",
+    "quack-boot",
+    "quack-kernel",
+    "quack-shim",
+    "quack-virtio-net",
+    "quack-app",
+    "xtask",
+]
+# Target-only crates are excluded so a plain `cargo check` works on the host.
+default-members = [
+    "quack-mem",
+    "quack-ena",
+    "quack-net",
+    "quack-http3",
+    "quack-service",
+    "quack-static",
+    "quack-counters",
+    "quack-stats",
+    "quack-log",
+    "quack-config",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+missing_safety_doc = "warn"
+module_name_repetitions = "allow"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "unwind"
+debug = "line-tables-only"

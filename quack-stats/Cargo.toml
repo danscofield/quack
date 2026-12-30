@@ -1,0 +1,18 @@
+[package]
+name = "quack-stats"
+description = "Counters service module and registry."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+quack-counters = { path = "../quack-counters" }
+quack-service = { path = "../quack-service" }
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }

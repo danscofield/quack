@@ -1,0 +1,142 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running tests/fault_inject.rs (target/debug/deps/fault_inject-53f759d11258ae54)
+
+running 2 tests
+test allocation_failure_reports_and_halts ...    Compiling ring v0.17.14
+   Compiling rcgen v0.14.12
+   Compiling xtask v0.1.0 (/Users/dscof/Documents/quack/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.08s
+     Running `target/debug/xtask build --config /Users/dscof/Documents/quack/xtask/smoke/quack.toml --out /Users/dscof/Documents/quack/target/quack-inject/alloc-failure/BOOTAA64.EFI`
+   Compiling quack-kernel v0.1.0 (/Users/dscof/Documents/quack/quack-kernel)
+   Compiling quack-app v0.1.0 (/Users/dscof/Documents/quack/quack-app)
+   Compiling quack-shim v0.1.0 (/Users/dscof/Documents/quack/quack-shim)
+warning: unused import: `Encoding`
+ --> /quack/generated/content.rs:2:20
+  |
+2 | use quack_static::{Encoding, Resource, StaticStore};
+  |                    ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `quack-app` (lib) generated 1 warning (run `cargo fix --lib -p quack-app` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.65s
+   Compiling quack-boot v0.1.0 (/Users/dscof/Documents/quack/quack-boot)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.71s
+image size: 27322368 bytes
+  html: 1 files, 59 bytes
+wrote /Users/dscof/Documents/quack/target/quack-inject/alloc-failure/BOOTAA64.EFI
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/xtask package /Users/dscof/Documents/quack/target/quack-inject/alloc-failure/BOOTAA64.EFI /Users/dscof/Documents/quack/target/quack-inject/alloc-failure/quack.img`
+wrote /Users/dscof/Documents/quack/target/quack-inject/alloc-failure/quack.img (28619776 bytes)
+FAILED
+test task_panic_ends_only_the_task ...     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running `target/debug/xtask build --config /Users/dscof/Documents/quack/xtask/smoke/quack.toml --out /Users/dscof/Documents/quack/target/quack-inject/task-panic/BOOTAA64.EFI`
+   Compiling quack-kernel v0.1.0 (/Users/dscof/Documents/quack/quack-kernel)
+   Compiling quack-app v0.1.0 (/Users/dscof/Documents/quack/quack-app)
+   Compiling quack-shim v0.1.0 (/Users/dscof/Documents/quack/quack-shim)
+warning: unused import: `Encoding`
+ --> /quack/generated/content.rs:2:20
+  |
+2 | use quack_static::{Encoding, Resource, StaticStore};
+  |                    ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `quack-app` (lib) generated 1 warning (run `cargo fix --lib -p quack-app` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.36s
+   Compiling quack-boot v0.1.0 (/Users/dscof/Documents/quack/quack-boot)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.60s
+image size: 27381760 bytes
+  html: 1 files, 59 bytes
+wrote /Users/dscof/Documents/quack/target/quack-inject/task-panic/BOOTAA64.EFI
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/xtask package /Users/dscof/Documents/quack/target/quack-inject/task-panic/BOOTAA64.EFI /Users/dscof/Documents/quack/target/quack-inject/task-panic/quack.img`
+wrote /Users/dscof/Documents/quack/target/quack-inject/task-panic/quack.img (28679168 bytes)
+FAILED
+
+failures:
+
+---- allocation_failure_reports_and_halts stdout ----
+
+thread 'allocation_failure_reports_and_halts' (42044621) panicked at quack-kernel/tests/fault_inject.rs:157:9:
+timed out (alloc-failure): Console output lacks `oom size=70368744177664 align=8`
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0004661E000 start failed: 00000001
+Error: Image at 000465E7000 start failed: Not Found
+Ftw: Init.. WorkSpaceRefresh failed: Status = Aborted
+Error: Image at 00046297000 start failed: Unsupported
+Error: Image at 0004626B000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HError: Image at 00045A9E000 start failed: Aborted
+BdsDxe: loading Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+ConvertPages: failed to find range 140000000 - 141A10FFF
+BdsDxe: starting Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+quack-boot: starting
+quack-boot: exiting boot services
+platform: 4 PCI function(s), timer 62500000 Hz
+[5.645340] INFO virtio: virtio-net up (single queue pair)
+[5.645826] INFO app: 1 core(s) present, port 8443
+quack 0.1.0 booted, 5.645 s since reset
+executor: 1 core(s) running
+inject: armed alloc-failure (fault-inject build, not for production)
+inject: ERROR trigger returned (allocation succeeded)
+[5.657432] WARN net: net: dhcp: lease 10.0.2.15/24 router Some(10.0.2.2)
+[5.657674] INFO dhcp: lease 10.0.2.15/24 router Some(10.0.2.2)
+[5.657842] INFO net: core 0: address Some(10.0.2.15)
+[5.682586] INFO quic: core 0: listening on udp/8443
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- task_panic_ends_only_the_task stdout ----
+
+thread 'task_panic_ends_only_the_task' (42047225) panicked at quack-kernel/tests/fault_inject.rs:157:9:
+timed out (task-panic): Console output lacks `inject: task panic contained, executor still running`
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0004661E000 start failed: 00000001
+Error: Image at 000465E7000 start failed: Not Found
+Ftw: Init.. WorkSpaceRefresh failed: Status = Aborted
+Error: Image at 00046297000 start failed: Unsupported
+Error: Image at 0004626B000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HError: Image at 00045A9E000 start failed: Aborted
+BdsDxe: loading Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+ConvertPages: failed to find range 140000000 - 141A1EFFF
+BdsDxe: starting Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+quack-boot: starting
+quack-boot: exiting boot services
+platform: 4 PCI function(s), timer 62500000 Hz
+[5.640668] INFO virtio: virtio-net up (single queue pair)
+[5.641108] INFO app: 1 core(s) present, port 8443
+quack 0.1.0 booted, 5.641 s since reset
+executor: 1 core(s) running
+inject: armed task-panic (fault-inject build, not for production)
+*** PANIC on core 0 (task terminated): panicked at quack-kernel/src/inject.rs:235:42:
+injected task panic
+Assertion failed: Result == -1 (/checkout/src/llvm-project/libunwind/src/UnwindCursor.hpp: isReadableAddr: 3344)
+
+*** FATAL: synchronous (current EL, SP_ELx) on core 0
+    data abort, translation fault on write
+    ESR_EL1 = 0x0000000096000046
+    FAR_EL1 = 0x0000000000000000
+    ELR_EL1 = 0x000000006021c65c
+    halting core 0
+
+
+
+failures:
+    allocation_failure_reports_and_halts
+    task_panic_ends_only_the_task
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 206.96s
+
+error: test failed, to rerun pass `-p quack-kernel --test fault_inject`

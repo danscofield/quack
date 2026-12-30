@@ -1,0 +1,5 @@
+[toolchain]
+channel = "nightly-2026-02-19"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-src", "llvm-tools"]
+targets = ["aarch64-unknown-linux-musl", "aarch64-unknown-uefi"]

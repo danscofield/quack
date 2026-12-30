@@ -1,0 +1,24 @@
+settings set target.x86-disassembly-flavor intel
+gdb-remote localhost:1234
+breakpoint set --hardware --name _start
+continue
+breakpoint delete 1
+breakpoint set --hardware --address 0x6021f094
+breakpoint command add 2
+register read x8 x0 x1 x2 x3
+continue
+DONE
+breakpoint set --hardware --address 0x6021f098
+breakpoint command add 3
+register read x0
+continue
+DONE
+breakpoint set --hardware --name __assert_fail
+breakpoint set --hardware --name abort
+continue
+bt
+register read x0 x1 x2 x3 x4 x5 x29 x30 sp pc
+continue
+bt
+register read x29 x30 sp pc
+continue

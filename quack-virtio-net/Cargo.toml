@@ -1,0 +1,15 @@
+[package]
+name = "quack-virtio-net"
+description = "Dev-only virtio-net NetDevice for QEMU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+quack-ena = { path = "../quack-ena" }
+quack-net = { path = "../quack-net" }
+[features]
+# Enables the driver. Without it the crate is empty so production images never contain it.
+qemu = []

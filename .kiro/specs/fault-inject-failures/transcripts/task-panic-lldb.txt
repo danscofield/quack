@@ -1,0 +1,175 @@
+(lldb) target create "target/aarch64-unknown-linux-musl/release/quack-kernel"
+Current executable set to '/Users/dscof/Documents/quack/target/aarch64-unknown-linux-musl/release/quack-kernel' (aarch64).
+(lldb) command source -s 0 '/tmp/dbg/cmds.lldb'
+Executing commands in '/tmp/dbg/cmds.lldb'.
+(lldb) settings set target.x86-disassembly-flavor intel
+(lldb) gdb-remote localhost:1234
+Process 1 stopped
+* thread #1, stop reason = signal SIGTRAP
+       frame #0: 0x0000000000000000 
+->  0x0: b      0x1000
+    0x4: <unknown> 
+    0x8: <unknown> 
+    0xc: <unknown> 
+Target 0: (quack-kernel) stopped.
+(lldb) breakpoint set --hardware --name _start
+Breakpoint 1: where = quack-kernel`_start, address = 0x0000000060000000
+(lldb) continue
+Process 1 resuming
+Process 1 stopped
+* thread #1, stop reason = breakpoint 1.1
+       frame #0: 0x0000000060000000 quack-kernel`_start
+quack-kernel`_start:
+->  0x60000000 <+0>:  mov    x19, x0
+    0x60000004 <+4>:  msr    DAIFSet, #0xf
+    0x60000008 <+8>:  msr    SPSel, #0x1
+    0x6000000c <+12>: mov    x1, #0x300000             ; =3145728 
+Target 0: (quack-kernel) stopped.
+(lldb) breakpoint delete 1
+1 breakpoints deleted; 0 breakpoint locations disabled.
+(lldb) breakpoint set --hardware --address 0x6021f094
+Breakpoint 2: where = quack-kernel`syscall + 76 [inlined] __syscall6 at syscall_arch.h:71:2, address = 0x000000006021f094
+(lldb) breakpoint command add 2
+(lldb) breakpoint set --hardware --address 0x6021f098
+Breakpoint 3: where = quack-kernel`syscall + 80 at syscall.c:20:9, address = 0x000000006021f098
+(lldb) breakpoint command add 3
+(lldb) breakpoint set --hardware --name __assert_fail
+Breakpoint 4: where = quack-kernel`__assert_fail + 36 at assert.c:6:2, address = 0x000000006021c688
+(lldb) breakpoint set --hardware --name abort
+Breakpoint 5: 2 locations.
+(lldb) continue
+(lldb)  register read x8 x0 x1 x2 x3
+      x8 = 0x0000000000000116
+      x0 = 0x0000000060363e60  
+      x1 = 0x0000000000000010
+      x2 = 0x0000000000000004
+      x3 = 0x0000000000000000
+(lldb)  continue
+Process 1 resuming
+Command #2 'continue' continued the target.
+(lldb)  register read x0
+      x0 = 0xffffffffffffffea
+(lldb)  continue
+Process 1 resuming
+Command #2 'continue' continued the target.
+(lldb)  register read x8 x0 x1 x2 x3
+      x8 = 0x0000000000000116
+      x0 = 0x0000000060363e60  
+      x1 = 0x0000000000000010
+      x2 = 0x0000000000000001
+      x3 = 0x0000000000000001
+(lldb)  continue
+Process 1 resuming
+Command #2 'continue' continued the target.
+(lldb)  register read x0
+      x0 = 0x0000000000000010
+(lldb)  continue
+Process 1 resuming
+Command #2 'continue' continued the target.
+(lldb)  register read x8 x0 x1 x2 x3
+      x8 = 0x0000000000000087
+      x0 = 0x00000000ffffffff
+      x1 = 0x00000000602117c8  quack-kernel`_Unwind_RaiseException + 64
+      x2 = 0x0000000000000000
+      x3 = 0x0000000000000008
+(lldb)  continue
+Process 1 resuming
+Command #2 'continue' continued the target.
+(lldb)  register read x0
+      x0 = 0x0000000000000000
+(lldb)  continue
+Process 1 resuming
+Command #2 'continue' continued the target.
+Process 1 resuming
+Process 1 stopped
+* thread #1, stop reason = breakpoint 4.1
+       frame #0: 0x000000006021c688 quack-kernel`__assert_fail at assert.c:6:2
+Target 0: (quack-kernel) stopped.
+(lldb) bt
+* thread #1, stop reason = breakpoint 4.1
+   * frame #0: 0x000000006021c688 quack-kernel`__assert_fail at assert.c:6:2
+     frame #1: 0x000000006021a074 quack-kernel`libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoForSigReturn(libunwind::Registers_arm64&) + 332
+     frame #2: 0x000000006021a19c quack-kernel`libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool) + 292
+     frame #3: 0x000000006021a3f8 quack-kernel`unw_init_local + 240
+     frame #4: 0x00000000602117e8 quack-kernel`_Unwind_RaiseException + 96
+     frame #5: 0x00000000600f516c quack-kernel`__rustc::rust_panic at panicking.rs:886:25
+     frame #6: 0x00000000600f4c54 quack-kernel`std::panicking::panic_with_hook at panicking.rs:850:5
+     frame #7: 0x000000006011a418 quack-kernel`std::panicking::panic_handler::{closure#0} at panicking.rs:691:13
+     frame #8: 0x000000006011a3a0 quack-kernel`std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !> at backtrace.rs:182:18
+     frame #9: 0x000000006011aad8 quack-kernel`__rustc::rust_begin_unwind at panicking.rs:689:5
+     frame #10: 0x000000006000f55c quack-kernel`core::panicking::panic_fmt at panicking.rs:80:14
+     frame #11: 0x0000000060092278 quack-kernel`quack_kernel::inject::target::fire_in_task::{closure#0}::{closure#0} at inject.rs:235:42
+     frame #12: 0x00000000600921fc quack-kernel`{closure#0}<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::H
+     frame #13: 0x00000000600920fc quack-kernel`with_mut<tokio::runtime::task::core::Stage<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}>, core::task::poll::Poll<!>, to
+     frame #14: 0x00000000600920f4 quack-kernel`poll<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, 
+     frame #15: 0x00000000600920f4 quack-kernel`{closure#0}<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::H
+     frame #16: 0x000000006009202c quack-kernel`call_once<core::task::poll::Poll<!>, tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_kernel::inject::target::fire_in_task::{async_fn#0
+     frame #17: 0x0000000060092028 quack-kernel`do_call<core::panic::unwind_safe::AssertUnwindSafe<tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_kernel::inject::target::fire_in_tas
+     frame #18: 0x0000000060092028 quack-kernel`catch_unwind<core::task::poll::Poll<!>, core::panic::unwind_safe::AssertUnwindSafe<tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_ker
+     frame #19: 0x0000000060092028 quack-kernel`catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_kernel::inject::target::fire_i
+     frame #20: 0x0000000060092028 quack-kernel`poll_future<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::H
+     frame #21: 0x00000000600912e4 quack-kernel`poll_inner<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Ha
+     frame #22: 0x00000000600912dc quack-kernel`poll<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, 
+     frame #23: 0x0000000060091288 quack-kernel`poll<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, 
+     frame #24: 0x0000000060126748 quack-kernel`poll at raw.rs:262:18 [inlined]
+     frame #25: 0x0000000060126738 quack-kernel`run<alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, alloc::alloc::Global>> at mod.rs:524:13 [inlined]
+     frame #26: 0x0000000060126738 quack-kernel`{closure#0} at mod.rs:412:22 [inlined]
+     frame #27: 0x0000000060126738 quack-kernel`with_budget<(), tokio::runtime::scheduler::current_thread::{impl#3}::run_task::{closure#0}::{closure_env#0}> at mod.rs:167:5 [inlined]
+     frame #28: 0x0000000060126710 quack-kernel`budget<(), tokio::runtime::scheduler::current_thread::{impl#3}::run_task::{closure#0}::{closure_env#0}> at mod.rs:133:5 [inlined]
+     frame #29: 0x0000000060126710 quack-kernel`{closure#0} at mod.rs:408:13 [inlined]
+(lldb) register read x0 x1 x2 x3 x4 x5 x29 x30 sp pc
+      x0 = 0x00000000602973b0  
+      x1 = 0x0000000060296920  
+      x2 = 0x00000000602973b0  
+      x3 = 0x0000000060297f38  
+      x4 = 0x0000000060296f48  
+      x5 = 0x0000000000000d10
+     x29 = 0x0000000060363110  
+     x30 = 0x000000006021a074  
+      sp = 0x0000000060363110   
+      pc = 0x000000006021c688 quack-kernel`__assert_fail + 36 at assert.c:6:2  quack-kernel`__assert_fail + 36 at assert.c:6:2
+(lldb) continue
+Process 1 resuming
+Process 1 stopped
+* thread #1, stop reason = breakpoint 5.2
+       frame #0: 0x000000006021c5ec quack-kernel`abort at abort.c:11:2
+Target 0: (quack-kernel) stopped.
+(lldb) bt
+* thread #1, stop reason = breakpoint 5.2
+   * frame #0: 0x000000006021c5ec quack-kernel`abort at abort.c:11:2
+     frame #1: 0x000000006021c694 quack-kernel`__assert_fail at assert.c:7:2
+     frame #2: 0x000000006021a074 quack-kernel`libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoForSigReturn(libunwind::Registers_arm64&) + 332
+     frame #3: 0x000000006021a19c quack-kernel`libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool) + 292
+     frame #4: 0x000000006021a3f8 quack-kernel`unw_init_local + 240
+     frame #5: 0x00000000602117e8 quack-kernel`_Unwind_RaiseException + 96
+     frame #6: 0x00000000600f516c quack-kernel`__rustc::rust_panic at panicking.rs:886:25
+     frame #7: 0x00000000600f4c54 quack-kernel`std::panicking::panic_with_hook at panicking.rs:850:5
+     frame #8: 0x000000006011a418 quack-kernel`std::panicking::panic_handler::{closure#0} at panicking.rs:691:13
+     frame #9: 0x000000006011a3a0 quack-kernel`std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !> at backtrace.rs:182:18
+     frame #10: 0x000000006011aad8 quack-kernel`__rustc::rust_begin_unwind at panicking.rs:689:5
+     frame #11: 0x000000006000f55c quack-kernel`core::panicking::panic_fmt at panicking.rs:80:14
+     frame #12: 0x0000000060092278 quack-kernel`quack_kernel::inject::target::fire_in_task::{closure#0}::{closure#0} at inject.rs:235:42
+     frame #13: 0x00000000600921fc quack-kernel`{closure#0}<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::H
+     frame #14: 0x00000000600920fc quack-kernel`with_mut<tokio::runtime::task::core::Stage<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}>, core::task::poll::Poll<!>, to
+     frame #15: 0x00000000600920f4 quack-kernel`poll<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, 
+     frame #16: 0x00000000600920f4 quack-kernel`{closure#0}<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::H
+     frame #17: 0x000000006009202c quack-kernel`call_once<core::task::poll::Poll<!>, tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_kernel::inject::target::fire_in_task::{async_fn#0
+     frame #18: 0x0000000060092028 quack-kernel`do_call<core::panic::unwind_safe::AssertUnwindSafe<tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_kernel::inject::target::fire_in_tas
+     frame #19: 0x0000000060092028 quack-kernel`catch_unwind<core::task::poll::Poll<!>, core::panic::unwind_safe::AssertUnwindSafe<tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_ker
+     frame #20: 0x0000000060092028 quack-kernel`catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<tokio::runtime::task::harness::poll_future::{closure_env#0}<quack_kernel::inject::target::fire_i
+     frame #21: 0x0000000060092028 quack-kernel`poll_future<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::H
+     frame #22: 0x00000000600912e4 quack-kernel`poll_inner<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Ha
+     frame #23: 0x00000000600912dc quack-kernel`poll<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, 
+     frame #24: 0x0000000060091288 quack-kernel`poll<quack_kernel::inject::target::fire_in_task::{async_fn#0}::{async_block_env#0}, alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, 
+     frame #25: 0x0000000060126748 quack-kernel`poll at raw.rs:262:18 [inlined]
+     frame #26: 0x0000000060126738 quack-kernel`run<alloc::sync::Arc<tokio::runtime::scheduler::current_thread::Handle, alloc::alloc::Global>> at mod.rs:524:13 [inlined]
+     frame #27: 0x0000000060126738 quack-kernel`{closure#0} at mod.rs:412:22 [inlined]
+     frame #28: 0x0000000060126738 quack-kernel`with_budget<(), tokio::runtime::scheduler::current_thread::{impl#3}::run_task::{closure#0}::{closure_env#0}> at mod.rs:167:5 [inlined]
+     frame #29: 0x0000000060126710 quack-kernel`budget<(), tokio::runtime::scheduler::current_thread::{impl#3}::run_task::{closure#0}::{closure_env#0}> at mod.rs:133:5 [inlined]
+     frame #60: 0x0000000060097148 quack-kernel`kernel_entry at arch.rs:330:5
+(lldb) register read x29 x30 sp pc
+     x29 = 0x0000000060363110  
+     x30 = 0x000000006021c694  quack-kernel`dummy at exit.c:7:1
+      sp = 0x00000000603630d0   
+      pc = 0x000000006021c5ec quack-kernel`abort + 4 at abort.c:11:2  quack-kernel`abort + 4 at abort.c:11:2
+(lldb) continue

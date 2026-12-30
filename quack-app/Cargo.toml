@@ -1,0 +1,47 @@
+[package]
+name = "quack-app"
+description = "Generated main that links configured modules and embeds content."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+# The kernel ELF that `cargo xtask build` embeds into the UEFI stub.
+[[bin]]
+name = "quack-kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# Boot over the dev-only virtio-net backend instead of ENA (QEMU smoke test).
+qemu = ["dep:quack-virtio-net", "quack-virtio-net/qemu"]
+# Debug-only fault triggers in the kernel (see `quack_kernel::inject`).
+fault-inject = ["quack-kernel/fault-inject"]
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+quack-boot = { path = "../quack-boot", default-features = false }
+quack-counters = { path = "../quack-counters" }
+quack-ena = { path = "../quack-ena" }
+quack-http3 = { path = "../quack-http3" }
+quack-kernel = { path = "../quack-kernel" }
+quack-log = { path = "../quack-log" }
+quack-mem = { path = "../quack-mem" }
+quack-net = { path = "../quack-net" }
+quack-service = { path = "../quack-service" }
+quack-shim = { path = "../quack-shim" }
+quack-static = { path = "../quack-static" }
+quack-stats = { path = "../quack-stats" }
+quack-virtio-net = { path = "../quack-virtio-net", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+
+[build-dependencies]
+quack-config = { path = "../quack-config" }

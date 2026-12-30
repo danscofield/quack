@@ -1,0 +1,31 @@
+[package]
+name = "quack-kernel"
+description = "Kernel runtime: entry, exceptions, MMU, GICv3, timer, PSCI, ACPI, PCI, console, executor glue."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[features]
+# Debug-only: crash the image on purpose (see `inject`). Never enable in production.
+fault-inject = []
+
+[dependencies]
+# Shares `BootInfo` without pulling in the `uefi` crate.
+quack-boot = { path = "../quack-boot", default-features = false }
+quack-mem = { path = "../quack-mem" }
+quack-http3 = { path = "../quack-http3" }
+quack-ena = { path = "../quack-ena" }
+quack-net = { path = "../quack-net" }
+
+[target.'cfg(all(target_arch = "aarch64", target_os = "linux"))'.dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+
+[dev-dependencies]
+quack-ena = { path = "../quack-ena", features = ["mock"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[test]]
+name = "fault_inject"
+required-features = ["fault-inject"]

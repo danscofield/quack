@@ -1,0 +1,205 @@
+{
+  "pbtResults": {
+    "1. Write bug condition exploration test": {
+      "status": "passed",
+      "failingExample": "alloc-failure (size 1<<46, align 8): no `oom size=` line; console printed `inject: ERROR trigger returned (allocation succeeded)`. task-panic: libunwind `Assertion failed: Result == -1 (UnwindCursor.hpp: isReadableAddr: 3344)` then `*** FATAL` data abort, FAR_EL1=0x0, ELR_EL1=0x000000006021c65c, no `task panic contained` line.",
+      "lastRunTimestamp": 1798665554282
+    }
+  },
+  "executionHistory": {
+    "1. Write bug condition exploration test": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665327922
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665334159
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665561010
+      }
+    ],
+    "2. Write preservation property tests (BEFORE implementing fix)": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665327976
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665564963
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665821483
+      }
+    ],
+    "3.1 Add gdb stub support to `cargo xtask qemu` and the harness": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328005
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665826550
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665875958
+      }
+    ],
+    "3.2 Investigate `alloc-failure` with the debugger": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328030
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665880370
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665960138
+      }
+    ],
+    "3.3 Investigate `task-panic` with the debugger": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328051
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665963950
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798666335270
+      }
+    ],
+    "3.4 Confirm the failures are unrelated to the stack guard pages": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328076
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798666339337
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798666756498
+      }
+    ],
+    "3.5 Implement the `alloc-failure` fix": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328100
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798666760283
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798666955921
+      }
+    ],
+    "3.6 Implement the `task-panic` fix": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328131
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798666959224
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667574301
+      }
+    ],
+    "3.7 Verify bug condition exploration test now passes": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328151
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667577547
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667666036
+      }
+    ],
+    "3.8 Verify preservation tests still pass": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328181
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667667962
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667829558
+      }
+    ],
+    "4. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798665328206
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667832560
+      },
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798668030918
+      }
+    ],
+    "3. Fix for alloc-failure and task-panic fault-injection failures, with debugger support": [
+      {
+        "executionId": "f9ef6a15-d344-491f-b912-fc2e1110a6e1",
+        "chatSessionId": "sess_f20a5e52-2616-48df-9fae-5526c3d57527",
+        "timestamp": 1798667829602
+      }
+    ]
+  }
+}

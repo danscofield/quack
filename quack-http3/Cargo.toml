@@ -1,0 +1,26 @@
+[package]
+name = "quack-http3"
+description = "QUIC server and HTTP/3 to axum bridge."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.12.2"
+http = "1.6.0"
+quiche = { version = "0.30.2", default-features = false, features = ["boringssl-boring-crate"] }
+boring = "5"
+axum = { version = "0.8", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt", "time", "sync", "macros"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+quack-net = { path = "../quack-net" }
+quack-log = { path = "../quack-log" }
+quack-counters = { path = "../quack-counters" }
+hmac = { version = "0.12", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

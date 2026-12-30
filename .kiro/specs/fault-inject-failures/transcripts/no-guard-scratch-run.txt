@@ -1,0 +1,409 @@
+   Compiling proc-macro2 v1.0.113
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.189
+   Compiling cfg-if v1.0.5
+   Compiling glob v0.3.4
+   Compiling minimal-lexical v0.2.1
+   Compiling memchr v2.8.4
+   Compiling regex-syntax v0.8.12
+   Compiling shlex v2.0.1
+   Compiling libloading v0.8.9
+   Compiling find-msvc-tools v0.1.18
+   Compiling version_check v0.9.5
+   Compiling bitflags v2.13.3
+   Compiling bindgen v0.73.2
+   Compiling cc v1.16.0
+   Compiling clang-sys v1.9.1
+   Compiling nom v7.1.3
+   Compiling generic-array v0.14.7
+   Compiling rustc-hash v2.1.5
+   Compiling fs_extra v1.3.0
+   Compiling pin-project-lite v0.2.19
+   Compiling typenum v1.20.1
+   Compiling bytes v1.12.2
+   Compiling regex-automata v0.4.19
+   Compiling futures-core v0.3.34
+   Compiling itoa v1.0.19
+   Compiling cmake v0.1.58
+   Compiling http v1.6.0
+   Compiling slab v0.4.12
+   Compiling cexpr v0.6.0
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling fslock v0.2.1
+   Compiling hash32 v0.3.1
+   Compiling rand_core v0.10.1
+   Compiling http-body v1.1.0
+   Compiling futures-task v0.3.34
+   Compiling tower-layer v0.3.3
+   Compiling subtle v2.6.1
+   Compiling sync_wrapper v1.0.3
+   Compiling syn v3.0.12
+   Compiling tower-service v0.3.3
+   Compiling stable_deref_trait v1.2.1
+   Compiling regex v1.13.2
+   Compiling foreign-types-shared v0.3.1
+   Compiling serde_core v1.0.230
+   Compiling smoltcp v0.14.0
+   Compiling libm v0.2.16
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling syn v2.0.119
+   Compiling digest v0.10.7
+   Compiling futures-util v0.3.34
+   Compiling http-body-util v0.1.5
+   Compiling getrandom v0.4.3
+   Compiling autocfg v1.5.2
+   Compiling mime v0.3.18
+   Compiling managed v0.8.0
+   Compiling bitflags v1.3.2
+   Compiling once_cell v1.21.4
+   Compiling quiche v0.30.2
+   Compiling axum-core v0.5.6
+   Compiling num-traits v0.2.19
+   Compiling cpufeatures v0.2.17
+   Compiling percent-encoding v2.3.2
+   Compiling debug_panic v0.2.1
+   Compiling quack-boot v0.1.0 (/private/tmp/quack-scratch/quack-boot)
+   Compiling matchit v0.8.4
+   Compiling tower v0.5.3
+   Compiling octets v0.3.7
+   Compiling smallvec v1.16.7
+   Compiling log v0.4.35
+   Compiling either v1.19.0
+   Compiling intrusive-collections v0.10.3
+   Compiling quack-net v0.1.0 (/private/tmp/quack-scratch/quack-net)
+   Compiling sha2 v0.10.9
+   Compiling hmac v0.12.1
+   Compiling quack-log v0.1.0 (/private/tmp/quack-scratch/quack-log)
+   Compiling quack-counters v0.1.0 (/private/tmp/quack-scratch/quack-counters)
+   Compiling rand v0.10.5
+   Compiling chacha20 v0.10.2
+   Compiling rand_xorshift v0.5.0
+   Compiling axum v0.8.9
+   Compiling quack-mem v0.1.0 (/private/tmp/quack-scratch/quack-mem)
+   Compiling quack-ena v0.1.0 (/private/tmp/quack-scratch/quack-ena)
+   Compiling unarray v0.1.4
+   Compiling core_detect v1.0.0
+   Compiling enum_dispatch v0.3.13
+   Compiling foreign-types-macros v0.2.4
+   Compiling openssl-macros v0.1.2
+   Compiling tokio-macros v2.7.2
+   Compiling foreign-types v0.5.0
+   Compiling tokio v1.55.1
+   Compiling proptest v1.12.0
+   Compiling boring-sys v5.7.2
+   Compiling boring v5.7.2
+   Compiling quack-http3 v0.1.0 (/private/tmp/quack-scratch/quack-http3)
+   Compiling quack-kernel v0.1.0 (/private/tmp/quack-scratch/quack-kernel)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.54s
+     Running tests/fault_inject.rs (target/debug/deps/fault_inject-53f759d11258ae54)
+
+running 2 tests
+test allocation_failure_reports_and_halts ...    Compiling serde_core v1.0.230
+   Compiling slab v0.4.12
+   Compiling ring v0.17.14
+   Compiling num-conv v0.2.2
+   Compiling deranged v0.5.9
+   Compiling time-core v0.1.9
+   Compiling winnow v1.0.5
+   Compiling powerfmt v0.2.1
+   Compiling crypto-common v0.1.7
+   Compiling getrandom v0.2.17
+   Compiling untrusted v0.9.0
+   Compiling zeroize v1.9.2
+   Compiling futures-util v0.3.34
+   Compiling base64 v0.23.1
+   Compiling digest v0.10.7
+   Compiling tokio v1.55.1
+   Compiling rustls-pki-types v1.16.0
+   Compiling sha2 v0.10.9
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling pem v4.0.1
+   Compiling time v0.3.55
+   Compiling yasna v0.6.0
+   Compiling tower v0.5.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling axum v0.8.9
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling quack-config v0.1.0 (/private/tmp/quack-scratch/quack-config)
+   Compiling rcgen v0.14.12
+   Compiling quack-service v0.1.0 (/private/tmp/quack-scratch/quack-service)
+   Compiling xtask v0.1.0 (/private/tmp/quack-scratch/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.13s
+     Running `target/debug/xtask build --config /tmp/quack-scratch/xtask/smoke/quack.toml --out /private/tmp/quack-scratch/target/quack-inject/alloc-failure/BOOTAA64.EFI`
+   Compiling proc-macro2 v1.0.113
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.189
+   Compiling glob v0.3.4
+   Compiling regex-syntax v0.8.12
+   Compiling memchr v2.8.4
+   Compiling bytes v1.12.2
+   Compiling shlex v2.0.1
+   Compiling cfg-if v1.0.5
+   Compiling minimal-lexical v0.2.1
+   Compiling pin-project-lite v0.2.19
+   Compiling libloading v0.8.9
+   Compiling itoa v1.0.19
+   Compiling futures-core v0.3.34
+   Compiling version_check v0.9.5
+   Compiling clang-sys v1.9.1
+   Compiling nom v7.1.3
+   Compiling bindgen v0.73.2
+   Compiling find-msvc-tools v0.1.18
+   Compiling generic-array v0.14.7
+   Compiling cc v1.16.0
+   Compiling slab v0.4.12
+   Compiling bitflags v2.13.3
+   Compiling http v1.6.0
+   Compiling rustc-hash v2.1.5
+   Compiling typenum v1.20.1
+   Compiling sync_wrapper v1.0.3
+   Compiling fs_extra v1.3.0
+   Compiling regex-automata v0.4.19
+   Compiling syn v3.0.12
+   Compiling cmake v0.1.58
+   Compiling cexpr v0.6.0
+   Compiling fslock v0.2.1
+   Compiling http-body v1.1.0
+   Compiling serde_core v1.0.230
+   Compiling futures-task v0.3.34
+   Compiling tower-service v0.3.3
+   Compiling tower-layer v0.3.3
+   Compiling http-body-util v0.1.5
+   Compiling futures-util v0.3.34
+   Compiling mime v0.3.18
+   Compiling regex v1.13.2
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling axum-core v0.5.6
+   Compiling stable_deref_trait v1.2.1
+   Compiling matchit v0.8.4
+   Compiling smoltcp v0.14.0
+   Compiling percent-encoding v2.3.2
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling tower v0.5.3
+   Compiling subtle v2.6.1
+   Compiling libm v0.2.16
+   Compiling foreign-types-shared v0.3.1
+   Compiling quack-counters v0.1.0 (/private/tmp/quack-scratch/quack-counters)
+   Compiling quack-log v0.1.0 (/private/tmp/quack-scratch/quack-log)
+   Compiling bitflags v1.3.2
+   Compiling managed v0.8.0
+   Compiling digest v0.10.7
+   Compiling syn v2.0.119
+   Compiling quiche v0.30.2
+   Compiling winnow v1.0.5
+   Compiling once_cell v1.21.4
+   Compiling axum v0.8.9
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling cpufeatures v0.2.17
+   Compiling log v0.4.35
+   Compiling octets v0.3.7
+   Compiling intrusive-collections v0.10.3
+   Compiling smallvec v1.16.7
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling quack-net v0.1.0 (/private/tmp/quack-scratch/quack-net)
+   Compiling debug_panic v0.2.1
+   Compiling either v1.19.0
+   Compiling quack-boot v0.1.0 (/private/tmp/quack-scratch/quack-boot)
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling sha2 v0.10.9
+   Compiling hmac v0.12.1
+   Compiling quack-ena v0.1.0 (/private/tmp/quack-scratch/quack-ena)
+   Compiling quack-mem v0.1.0 (/private/tmp/quack-scratch/quack-mem)
+   Compiling quack-virtio-net v0.1.0 (/private/tmp/quack-scratch/quack-virtio-net)
+   Compiling tokio-macros v2.7.2
+   Compiling foreign-types-macros v0.2.4
+   Compiling openssl-macros v0.1.2
+   Compiling quack-config v0.1.0 (/private/tmp/quack-scratch/quack-config)
+   Compiling quack-app v0.1.0 (/private/tmp/quack-scratch/quack-app)
+   Compiling foreign-types v0.5.0
+   Compiling tokio v1.55.1
+   Compiling enum_dispatch v0.3.13
+   Compiling boring-sys v5.7.2
+   Compiling quack-service v0.1.0 (/private/tmp/quack-scratch/quack-service)
+   Compiling quack-static v0.1.0 (/private/tmp/quack-scratch/quack-static)
+   Compiling quack-stats v0.1.0 (/private/tmp/quack-scratch/quack-stats)
+   Compiling boring v5.7.2
+   Compiling quack-http3 v0.1.0 (/private/tmp/quack-scratch/quack-http3)
+   Compiling quack-kernel v0.1.0 (/private/tmp/quack-scratch/quack-kernel)
+warning: unused imports: `GuardMapped` and `data_segments`
+  --> quack-kernel/src/mm.rs:14:21
+   |
+14 | use crate::memmap::{GuardMapped, MapFailure, data_segments, largest, place_pool, pool_tables,...
+   |                     ^^^^^^^^^^^              ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `MAX_CORES` and `guard_range`
+  --> quack-kernel/src/mm.rs:15:21
+   |
+15 | use crate::percpu::{MAX_CORES, guard_range};
+   |                     ^^^^^^^^^  ^^^^^^^^^^^
+
+   Compiling quack-shim v0.1.0 (/private/tmp/quack-scratch/quack-shim)
+warning: unused import: `Encoding`
+ --> /quack/generated/content.rs:2:20
+  |
+2 | use quack_static::{Encoding, Resource, StaticStore};
+  |                    ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `quack-kernel` (lib) generated 2 warnings (run `cargo fix --lib -p quack-kernel` to apply 2 suggestions)
+warning: `quack-app` (lib) generated 1 warning (run `cargo fix --lib -p quack-app` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 48.74s
+   Compiling bitflags v2.13.3
+   Compiling uguid v2.2.1
+   Compiling bit_field v0.10.4
+   Compiling log v0.4.35
+   Compiling quack-boot v0.1.0 (/private/tmp/quack-scratch/quack-boot)
+   Compiling syn v3.0.12
+   Compiling ucs2 v0.3.3
+   Compiling uefi-raw v0.18.0
+   Compiling ptr_meta_derive v0.3.2
+   Compiling uefi-macros v0.20.0
+   Compiling ptr_meta v0.3.2
+   Compiling uefi v0.42.0
+    Finished `release` profile [optimized + debuginfo] target(s) in 3.08s
+image size: 27327488 bytes
+  html: 1 files, 59 bytes
+wrote /private/tmp/quack-scratch/target/quack-inject/alloc-failure/BOOTAA64.EFI
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/xtask package /private/tmp/quack-scratch/target/quack-inject/alloc-failure/BOOTAA64.EFI /private/tmp/quack-scratch/target/quack-inject/alloc-failure/quack.img`
+wrote /private/tmp/quack-scratch/target/quack-inject/alloc-failure/quack.img (28624896 bytes)
+FAILED
+test task_panic_ends_only_the_task ...     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running `target/debug/xtask build --config /tmp/quack-scratch/xtask/smoke/quack.toml --out /private/tmp/quack-scratch/target/quack-inject/task-panic/BOOTAA64.EFI`
+   Compiling quack-kernel v0.1.0 (/private/tmp/quack-scratch/quack-kernel)
+   Compiling quack-app v0.1.0 (/private/tmp/quack-scratch/quack-app)
+warning: unused imports: `GuardMapped` and `data_segments`
+  --> quack-kernel/src/mm.rs:14:21
+   |
+14 | use crate::memmap::{GuardMapped, MapFailure, data_segments, largest, place_pool, pool_tables,...
+   |                     ^^^^^^^^^^^              ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `MAX_CORES` and `guard_range`
+  --> quack-kernel/src/mm.rs:15:21
+   |
+15 | use crate::percpu::{MAX_CORES, guard_range};
+   |                     ^^^^^^^^^  ^^^^^^^^^^^
+
+   Compiling quack-shim v0.1.0 (/private/tmp/quack-scratch/quack-shim)
+warning: unused import: `Encoding`
+ --> /quack/generated/content.rs:2:20
+  |
+2 | use quack_static::{Encoding, Resource, StaticStore};
+  |                    ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `quack-kernel` (lib) generated 2 warnings (run `cargo fix --lib -p quack-kernel` to apply 2 suggestions)
+warning: `quack-app` (lib) generated 1 warning (run `cargo fix --lib -p quack-app` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.22s
+   Compiling quack-boot v0.1.0 (/private/tmp/quack-scratch/quack-boot)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.61s
+image size: 27387392 bytes
+  html: 1 files, 59 bytes
+wrote /private/tmp/quack-scratch/target/quack-inject/task-panic/BOOTAA64.EFI
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/xtask package /private/tmp/quack-scratch/target/quack-inject/task-panic/BOOTAA64.EFI /private/tmp/quack-scratch/target/quack-inject/task-panic/quack.img`
+wrote /private/tmp/quack-scratch/target/quack-inject/task-panic/quack.img (28684800 bytes)
+FAILED
+
+failures:
+
+---- allocation_failure_reports_and_halts stdout ----
+
+thread 'allocation_failure_reports_and_halts' (42079766) panicked at quack-kernel/tests/fault_inject.rs:215:9:
+timed out (alloc-failure): Console output lacks `oom size=70368744177664 align=8`
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0004661E000 start failed: 00000001
+Error: Image at 000465E7000 start failed: Not Found
+Ftw: Init.. WorkSpaceRefresh failed: Status = Aborted
+Error: Image at 00046297000 start failed: Unsupported
+Error: Image at 0004626B000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HError: Image at 00045A9E000 start failed: Aborted
+BdsDxe: loading Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+ConvertPages: failed to find range 140000000 - 141A11FFF
+BdsDxe: starting Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+quack-boot: starting
+quack-boot: exiting boot services
+platform: 4 PCI function(s), timer 62500000 Hz
+[5.635218] INFO virtio: virtio-net up (single queue pair)
+[5.635710] INFO app: 1 core(s) present, port 8443
+quack 0.1.0 booted, 5.635 s since reset
+executor: 1 core(s) running
+inject: armed alloc-failure (fault-inject build, not for production)
+inject: ERROR trigger returned (allocation succeeded)
+[5.644166] WARN net: net: dhcp: lease 10.0.2.15/24 router Some(10.0.2.2)
+[5.644358] INFO dhcp: lease 10.0.2.15/24 router Some(10.0.2.2)
+[5.644496] INFO net: core 0: address Some(10.0.2.15)
+[5.666398] INFO quic: core 0: listening on udp/8443
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- task_panic_ends_only_the_task stdout ----
+
+thread 'task_panic_ends_only_the_task' (42094672) panicked at quack-kernel/tests/fault_inject.rs:215:9:
+timed out (task-panic): Console output lacks `inject: task panic contained, executor still running`
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0004661E000 start failed: 00000001
+Error: Image at 000465E7000 start failed: Not Found
+Ftw: Init.. WorkSpaceRefresh failed: Status = Aborted
+Error: Image at 00046297000 start failed: Unsupported
+Error: Image at 0004626B000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HError: Image at 00045A9E000 start failed: Aborted
+BdsDxe: loading Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+ConvertPages: failed to find range 140000000 - 141A20FFF
+BdsDxe: starting Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+quack-boot: starting
+quack-boot: exiting boot services
+platform: 4 PCI function(s), timer 62500000 Hz
+[5.635560] INFO virtio: virtio-net up (single queue pair)
+[5.635996] INFO app: 1 core(s) present, port 8443
+quack 0.1.0 booted, 5.636 s since reset
+executor: 1 core(s) running
+inject: armed task-panic (fault-inject build, not for production)
+*** PANIC on core 0 (task terminated): panicked at quack-kernel/src/inject.rs:235:42:
+injected task panic
+Assertion failed: Result == -1 (/checkout/src/llvm-project/libunwind/src/UnwindCursor.hpp: isReadableAddr: 3344)
+
+*** FATAL: synchronous (current EL, SP_ELx) on core 0
+    data abort, translation fault on write
+    ESR_EL1 = 0x0000000096000046
+    FAR_EL1 = 0x0000000000000000
+    ELR_EL1 = 0x000000006021c4dc
+    halting core 0
+
+
+
+failures:
+    allocation_failure_reports_and_halts
+    task_panic_ends_only_the_task
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 4 filtered out; finished in 248.31s
+
+error: test failed, to rerun pass `-p quack-kernel --test fault_inject`
+done 101

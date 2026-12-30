@@ -1,0 +1,15 @@
+[package]
+name = "quack-shim"
+description = "Replacement for the musl syscall layer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+# Kernel services are bound only on the bare-metal target; the syscall logic
+# is generic over `Platform` and tests run on the host without them.
+[target.'cfg(all(target_arch = "aarch64", target_os = "linux"))'.dependencies]
+quack-kernel = { path = "../quack-kernel" }
+quack-boot = { path = "../quack-boot", default-features = false }

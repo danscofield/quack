@@ -1,0 +1,619 @@
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use smoltcp::phy::ChecksumCapabilities;
+use smoltcp::wire::{
+    ArpOperation, EthernetRepr, Icmpv4Packet, Icmpv4Repr, IpProtocol, Ipv4Repr, UdpRepr,
+};
+
+use super::*;
+use crate::mem::MemDevice;
+
+const MAC: [u8; 6] = [2, 0, 0, 0, 0, 1];
+const PEER_MAC: [u8; 6] = [2, 0, 0, 0, 0, 2];
+const IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 5);
+const PEER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 9);
+const MTU: usize = 1500;
+
+fn stack() -> NetStack<MemDevice> {
+    let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+    s.set_static_ipv4(Ipv4Cidr::new(IP, 24), Some(Ipv4Addr::new(10, 0, 0, 1)));
+    s
+}
+
+fn ip_frame(
+    dst_mac: [u8; 6],
+    ip: Ipv4Repr,
+    l4_len: usize,
+    emit: impl FnOnce(&mut [u8]),
+) -> Vec<u8> {
+    let eth = EthernetRepr {
+        src_addr: EthernetAddress(PEER_MAC),
+        dst_addr: EthernetAddress(dst_mac),
+        ethertype: EthernetProtocol::Ipv4,
+    };
+    let mut buf = vec![0u8; 14 + 20 + l4_len];
+    eth.emit(&mut EthernetFrame::new_unchecked(&mut buf[..]));
+    ip.emit(
+        &mut Ipv4Packet::new_unchecked(&mut buf[14..]),
+        &ChecksumCapabilities::default(),
+    );
+    emit(&mut buf[34..]);
+    buf
+}
+
+fn udp_frame(dport: u16, payload: &[u8]) -> Vec<u8> {
+    let ip = Ipv4Repr {
+        src_addr: PEER,
+        dst_addr: IP,
+        next_header: IpProtocol::Udp,
+        payload_len: 8 + payload.len(),
+        hop_limit: 64,
+    };
+    ip_frame(MAC, ip, 8 + payload.len(), |b| {
+        UdpRepr {
+            src_port: 4000,
+            dst_port: dport,
+        }
+        .emit(
+            &mut UdpPacket::new_unchecked(b),
+            &IpAddress::Ipv4(PEER),
+            &IpAddress::Ipv4(IP),
+            payload.len(),
+            |p| p.copy_from_slice(payload),
+            &ChecksumCapabilities::default(),
+        );
+    })
+}
+
+fn echo_frame(ident: u16, seq_no: u16, data: &[u8]) -> Vec<u8> {
+    let repr = Icmpv4Repr::EchoRequest {
+        ident,
+        seq_no,
+        data,
+    };
+    let ip = Ipv4Repr {
+        src_addr: PEER,
+        dst_addr: IP,
+        next_header: IpProtocol::Icmp,
+        payload_len: repr.buffer_len(),
+        hop_limit: 64,
+    };
+    ip_frame(MAC, ip, repr.buffer_len(), |b| {
+        repr.emit(
+            &mut Icmpv4Packet::new_unchecked(b),
+            &ChecksumCapabilities::default(),
+        );
+    })
+}
+
+fn arp_request() -> Vec<u8> {
+    let eth = EthernetRepr {
+        src_addr: EthernetAddress(PEER_MAC),
+        dst_addr: EthernetAddress::BROADCAST,
+        ethertype: EthernetProtocol::Arp,
+    };
+    let arp = ArpRepr::EthernetIpv4 {
+        operation: ArpOperation::Request,
+        source_hardware_addr: EthernetAddress(PEER_MAC),
+        source_protocol_addr: PEER,
+        target_hardware_addr: EthernetAddress([0; 6]),
+        target_protocol_addr: IP,
+    };
+    let mut buf = vec![0u8; 14 + arp.buffer_len()];
+    eth.emit(&mut EthernetFrame::new_unchecked(&mut buf[..]));
+    arp.emit(&mut ArpPacket::new_unchecked(&mut buf[14..]));
+    buf
+}
+
+fn run(s: &mut NetStack<MemDevice>, ms: i64) -> PollResult {
+    s.poll(Instant::from_millis(ms))
+}
+
+#[test]
+fn backoff_doubles_from_one_to_sixty_four_seconds() {
+    let secs: Vec<u64> = (0..9).map(|n| dhcp_backoff(n).as_secs()).collect();
+    assert_eq!(secs, [1, 2, 4, 8, 16, 32, 64, 64, 64]);
+    assert_eq!(dhcp_backoff(u32::MAX).as_secs(), 64);
+}
+
+#[test]
+fn arp_request_for_our_address_gets_a_reply() {
+    let mut s = stack();
+    s.device_mut().inject(arp_request());
+    run(&mut s, 0);
+    let tx = s.device_mut().take_tx();
+    assert_eq!(tx.len(), 1);
+    let frame = EthernetFrame::new_checked(&tx[0][..]).unwrap();
+    assert_eq!(frame.ethertype(), EthernetProtocol::Arp);
+    let reply = ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).unwrap()).unwrap();
+    match reply {
+        ArpRepr::EthernetIpv4 {
+            operation,
+            source_hardware_addr,
+            source_protocol_addr,
+            ..
+        } => {
+            assert_eq!(operation, ArpOperation::Reply);
+            assert_eq!(source_hardware_addr, EthernetAddress(MAC));
+            assert_eq!(source_protocol_addr, IP);
+        }
+        _ => panic!("not an ethernet/ipv4 arp"),
+    }
+}
+
+#[test]
+fn icmp_echo_request_is_answered_with_same_payload() {
+    let mut s = stack();
+    // smoltcp learns the peer MAC from its ARP request, as a real peer would send first.
+    s.device_mut().inject(arp_request());
+    s.device_mut().inject(echo_frame(0x1234, 7, b"quack"));
+    run(&mut s, 0);
+    let tx = s.device_mut().take_tx();
+    let reply = tx
+        .iter()
+        .find_map(|f| {
+            let eth = EthernetFrame::new_checked(&f[..]).ok()?;
+            let ip = Ipv4Packet::new_checked(eth.payload()).ok()?;
+            let icmp = Icmpv4Packet::new_checked(ip.payload()).ok()?;
+            match Icmpv4Repr::parse(&icmp, &ChecksumCapabilities::default()).ok()? {
+                Icmpv4Repr::EchoReply {
+                    ident,
+                    seq_no,
+                    data,
+                } => Some((ident, seq_no, data.to_vec())),
+                _ => None,
+            }
+        })
+        .expect("echo reply");
+    assert_eq!(reply, (0x1234, 7, b"quack".to_vec()));
+}
+
+#[test]
+fn udp_is_delivered_only_to_the_bound_port() {
+    let mut s = stack();
+    let h = s.udp_bind(4433).unwrap();
+    assert_eq!(s.udp_bind(4433), Err(BindError::InUse));
+    assert_eq!(s.udp_bind(0), Err(BindError::Invalid));
+    s.device_mut().inject(udp_frame(4433, b"hello"));
+    s.device_mut().inject(udp_frame(9999, b"nobody"));
+    let r = run(&mut s, 0);
+    assert!(r.sockets_changed);
+    let mut buf = [0u8; 64];
+    let (n, from) = s.udp_recv_from(h, &mut buf).unwrap();
+    assert_eq!(&buf[..n], b"hello");
+    assert_eq!(from, SocketAddrV4::new(PEER, 4000));
+    assert_eq!(s.udp_recv_from(h, &mut buf), Err(RecvError::Empty));
+}
+
+#[test]
+fn udp_send_reaches_the_device() {
+    let mut s = stack();
+    let h = s.udp_bind(4433).unwrap();
+    s.udp_send_to(h, b"out", SocketAddrV4::new(PEER, 4000))
+        .unwrap();
+    s.device_mut().inject(arp_request());
+    run(&mut s, 0);
+    let tx = s.device_mut().take_tx();
+    let sent = tx.iter().any(|f| {
+        EthernetFrame::new_checked(&f[..]).is_ok_and(|e| e.ethertype() == EthernetProtocol::Ipv4)
+    });
+    assert!(sent);
+}
+
+#[test]
+fn bad_checksums_malformed_oversize_and_fragments_are_counted_as_dropped() {
+    let mut s = stack();
+    let mut bad_ip = udp_frame(4433, b"x");
+    bad_ip[24] ^= 0xff; // IPv4 header checksum
+    let mut bad_udp = udp_frame(4433, b"payload");
+    let last = bad_udp.len() - 1;
+    bad_udp[last] ^= 0xff;
+    let truncated = udp_frame(4433, b"x")[..20].to_vec();
+    let oversize = udp_frame(4433, &vec![0u8; MTU]);
+    let mut fragment = udp_frame(4433, b"x");
+    fragment[20] |= 0x20; // more fragments
+    fragment[24] = 0;
+    fragment[25] = 0;
+    let fixed = {
+        let mut p = Ipv4Packet::new_unchecked(&mut fragment[14..]);
+        p.fill_checksum();
+        p.into_inner().to_vec()
+    };
+    drop(fixed);
+    let other_dst = {
+        let mut f = udp_frame(4433, b"x");
+        f[0..6].copy_from_slice(&[2, 9, 9, 9, 9, 9]);
+        f
+    };
+    let good = udp_frame(4433, b"ok");
+    let frames = vec![
+        bad_ip, bad_udp, truncated, oversize, fragment, other_dst, good,
+    ];
+    let total = frames.len() as u64;
+    for f in frames {
+        s.device_mut().inject(f);
+    }
+    run(&mut s, 0);
+    let c = s.counters();
+    assert_eq!(c.rx_frames, total);
+    assert_eq!(c.rx_dropped_net, 3, "{c:?}");
+    assert_eq!(c.rx_dropped_oversize, 1);
+    assert_eq!(c.rx_dropped_fragment, 1);
+    assert_eq!(c.rx_filtered, 1);
+    assert_eq!(c.rx_accepted, 1);
+    assert_eq!(c.rx_frames, c.rx_accepted + c.rx_filtered + c.rx_dropped());
+}
+
+#[test]
+fn dhcp_failures_are_logged_with_exponential_backoff() {
+    let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+    let sink = Rc::clone(&lines);
+    let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+    s.set_log(move |m| sink.borrow_mut().push(m.to_string()));
+    // Nothing answers. Failures are due at 1 s, 3 s, 7 s, 15 s.
+    for ms in [0, 500, 1000, 2999, 3000, 7000, 15_000] {
+        run(&mut s, ms);
+    }
+    assert_eq!(s.dhcp_failures(), 4, "{:?}", lines.borrow());
+    let lines = lines.borrow();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(
+        lines[0].contains("after 1s") && lines[0].contains("retrying in 2s"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[3].contains("after 8s") && lines[3].contains("retrying in 16s"),
+        "{}",
+        lines[3]
+    );
+    assert!(s.ipv4_addr().is_none());
+    // A DHCPDISCOVER went out as a broadcast.
+    assert!(!s.device_mut().take_tx().is_empty());
+}
+
+#[test]
+fn frames_refused_by_a_full_device_are_kept_and_sent_later() {
+    let mut s = stack();
+    s.device_mut().set_tx_capacity(Some(0));
+    s.device_mut().inject(echo_frame(1, 1, b"hi"));
+    run(&mut s, 0);
+    assert!(s.tx_blocked());
+    assert_eq!(s.counters().tx_frames, 0);
+    s.device_mut().set_tx_capacity(None);
+    run(&mut s, 1);
+    assert!(!s.tx_blocked());
+    assert!(s.counters().tx_frames >= 1);
+    assert!(!s.device_mut().take_tx().is_empty());
+}
+
+// ---- Scripted DHCP server (Requirements 6.1, 6.7) ----
+
+mod dhcp {
+    use smoltcp::wire::{DhcpMessageType, DhcpOption, DhcpPacket, DhcpRepr};
+
+    use super::*;
+
+    const SERVER_MAC: [u8; 6] = [2, 0, 0, 0, 0, 0xfe];
+    const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
+    const DNS: [u8; 8] = [10, 0, 0, 2, 10, 0, 0, 3];
+
+    /// A client message taken from the device: type, transaction id, and `ciaddr`.
+    struct Seen {
+        kind: DhcpMessageType,
+        xid: u32,
+        client_ip: Ipv4Addr,
+        dst_ip: Ipv4Addr,
+    }
+
+    fn parse_client(frame: &[u8]) -> Option<Seen> {
+        let eth = EthernetFrame::new_checked(frame).ok()?;
+        let ip = Ipv4Packet::new_checked(eth.payload()).ok()?;
+        let udp = UdpPacket::new_checked(ip.payload()).ok()?;
+        if udp.dst_port() != 67 {
+            return None;
+        }
+        let packet = DhcpPacket::new_checked(udp.payload()).ok()?;
+        let repr = DhcpRepr::parse(&packet).ok()?;
+        Some(Seen {
+            kind: repr.message_type,
+            xid: repr.transaction_id,
+            client_ip: repr.client_ip,
+            dst_ip: ip.dst_addr(),
+        })
+    }
+
+    fn client_messages(s: &mut NetStack<MemDevice>) -> Vec<Seen> {
+        s.device_mut()
+            .take_tx()
+            .iter()
+            .filter_map(|f| parse_client(f))
+            .collect()
+    }
+
+    /// A server reply, broadcast while the client has no address and unicast afterwards.
+    fn reply(
+        kind: DhcpMessageType,
+        xid: u32,
+        lease: Option<(u32, u32, u32)>,
+        unicast: bool,
+    ) -> Vec<u8> {
+        let dns = DhcpOption {
+            kind: 6,
+            data: &DNS,
+        };
+        let options = [dns];
+        let (lease_duration, renew_duration, rebind_duration) = match lease {
+            Some((l, t1, t2)) => (Some(l), Some(t1), Some(t2)),
+            None => (None, None, None),
+        };
+        let repr = DhcpRepr {
+            message_type: kind,
+            transaction_id: xid,
+            secs: 0,
+            client_hardware_address: EthernetAddress(MAC),
+            client_ip: if unicast { IP } else { Ipv4Addr::UNSPECIFIED },
+            your_ip: IP,
+            server_ip: SERVER,
+            router: Some(SERVER),
+            subnet_mask: Some(Ipv4Addr::new(255, 255, 255, 0)),
+            relay_agent_ip: Ipv4Addr::UNSPECIFIED,
+            broadcast: !unicast,
+            requested_ip: None,
+            client_identifier: None,
+            server_identifier: Some(SERVER),
+            parameter_request_list: None,
+            dns_servers: None,
+            max_size: None,
+            lease_duration,
+            renew_duration,
+            rebind_duration,
+            additional_options: &options,
+        };
+        let mut dhcp = vec![0u8; repr.buffer_len()];
+        repr.emit(&mut DhcpPacket::new_unchecked(&mut dhcp[..]))
+            .unwrap();
+        let (dst_ip, dst_mac) = if unicast {
+            (IP, MAC)
+        } else {
+            (Ipv4Addr::BROADCAST, [0xff; 6])
+        };
+        let ip = Ipv4Repr {
+            src_addr: SERVER,
+            dst_addr: dst_ip,
+            next_header: IpProtocol::Udp,
+            payload_len: 8 + dhcp.len(),
+            hop_limit: 64,
+        };
+        let mut frame = ip_frame(dst_mac, ip, 8 + dhcp.len(), |b| {
+            UdpRepr {
+                src_port: 67,
+                dst_port: 68,
+            }
+            .emit(
+                &mut UdpPacket::new_unchecked(b),
+                &IpAddress::Ipv4(SERVER),
+                &IpAddress::Ipv4(dst_ip),
+                dhcp.len(),
+                |p| p.copy_from_slice(&dhcp),
+                &ChecksumCapabilities::default(),
+            );
+        });
+        frame[6..12].copy_from_slice(&SERVER_MAC);
+        frame
+    }
+
+    /// An ARP request from the server for the client address, so the client learns its MAC.
+    fn server_arp() -> Vec<u8> {
+        let mut f = arp_request();
+        f[6..12].copy_from_slice(&SERVER_MAC);
+        let mut p = ArpPacket::new_unchecked(&mut f[14..]);
+        p.set_source_hardware_addr(&SERVER_MAC);
+        p.set_source_protocol_addr(&SERVER.octets());
+        f
+    }
+
+    /// Run discover, offer, request, and ack. Returns the stack and the log.
+    fn acquire() -> (NetStack<MemDevice>, Rc<RefCell<Vec<String>>>) {
+        let log: Rc<RefCell<Vec<String>>> = Rc::default();
+        let sink = Rc::clone(&log);
+        let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+        s.set_log(move |m| sink.borrow_mut().push(m.to_string()));
+
+        run(&mut s, 0);
+        let seen = client_messages(&mut s);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].kind, DhcpMessageType::Discover);
+        assert!(seen[0].dst_ip.is_broadcast());
+        let xid = seen[0].xid;
+
+        s.device_mut()
+            .inject(reply(DhcpMessageType::Offer, xid, None, false));
+        run(&mut s, 10);
+        let seen = client_messages(&mut s);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].kind, DhcpMessageType::Request);
+        assert_eq!(seen[0].xid, xid);
+
+        s.device_mut()
+            .inject(reply(DhcpMessageType::Ack, xid, Some((100, 50, 87)), false));
+        run(&mut s, 20);
+        (s, log)
+    }
+
+    #[test]
+    fn scripted_exchange_configures_address_router_and_dns() {
+        let (s, log) = acquire();
+        let lease = s.lease().expect("lease");
+        assert_eq!(lease.address, Ipv4Cidr::new(IP, 24));
+        assert_eq!(lease.router, Some(SERVER));
+        assert_eq!(
+            lease.dns_servers,
+            [Ipv4Addr::new(10, 0, 0, 2), Ipv4Addr::new(10, 0, 0, 3)]
+        );
+        assert_eq!(s.ipv4_addr(), Some(IP));
+        assert_eq!(s.dhcp_failures(), 0);
+        assert!(log.borrow().iter().any(|l| l.contains("lease 10.0.0.5/24")));
+    }
+
+    #[test]
+    fn renewal_keeps_bound_sockets_and_address() {
+        let (mut s, log) = acquire();
+        let h = s.udp_bind(4433).unwrap();
+        let leases_logged = log.borrow().len();
+
+        // The server announces itself by ARP so the unicast renewal can be addressed.
+        s.device_mut().inject(server_arp());
+        run(&mut s, 49_000);
+        s.device_mut().take_tx();
+
+        // T1 is 50 s after the ack at 20 ms.
+        let r = run(&mut s, 50_100);
+        assert!(!r.address_changed);
+        let seen = client_messages(&mut s);
+        assert_eq!(seen.len(), 1, "renewal request expected");
+        assert_eq!(seen[0].kind, DhcpMessageType::Request);
+        assert_eq!(seen[0].client_ip, IP);
+        assert_eq!(seen[0].dst_ip, SERVER);
+
+        s.device_mut().inject(reply(
+            DhcpMessageType::Ack,
+            seen[0].xid,
+            Some((100, 50, 87)),
+            true,
+        ));
+        let r = run(&mut s, 50_200);
+        assert!(
+            !r.address_changed,
+            "renewal must not signal an address change"
+        );
+        assert_eq!(log.borrow().len(), leases_logged, "no lease loss is logged");
+        assert_eq!(s.lease().unwrap().address, Ipv4Cidr::new(IP, 24));
+        assert_eq!(s.ipv4_addr(), Some(IP));
+
+        // The socket bound before renewal is still open and still receives datagrams.
+        assert_eq!(s.udp_bind(4433), Err(BindError::InUse));
+        s.device_mut().inject(udp_frame(4433, b"after renewal"));
+        run(&mut s, 50_300);
+        let mut buf = [0u8; 64];
+        let (n, from) = s.udp_recv_from(h, &mut buf).unwrap();
+        assert_eq!(&buf[..n], b"after renewal");
+        assert_eq!(from, SocketAddrV4::new(PEER, 4000));
+    }
+}
+struct CountWake(core::sync::atomic::AtomicUsize);
+impl alloc::task::Wake for CountWake {
+    fn wake(self: alloc::sync::Arc<Self>) {
+        self.0.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+fn wakes(w: &alloc::sync::Arc<CountWake>) -> usize {
+    w.0.load(core::sync::atomic::Ordering::SeqCst)
+}
+fn shared() -> SharedStack<MemDevice> {
+    Rc::new(RefCell::new(stack()))
+}
+#[test]
+fn recv_from_waits_until_a_datagram_arrives() {
+    use core::future::Future;
+    use core::pin::pin;
+    use core::task::Context;
+    let stack = shared();
+    let sock = UdpSocket::bind(&stack, 4433).unwrap();
+    let counter = alloc::sync::Arc::new(CountWake(0.into()));
+    let waker = Waker::from(counter.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut buf = [0u8; 64];
+    let (n, from) = {
+        let mut fut = pin!(sock.recv_from(&mut buf));
+        assert!(fut.as_mut().poll(&mut cx).is_pending());
+        stack
+            .borrow_mut()
+            .device_mut()
+            .inject(udp_frame(4433, b"hi"));
+        run(&mut stack.borrow_mut(), 0);
+        assert_eq!(wakes(&counter), 1);
+        let Poll::Ready(Ok(r)) = fut.as_mut().poll(&mut cx) else {
+            panic!("not ready");
+        };
+        r
+    };
+    assert_eq!(from, SocketAddrV4::new(PEER, 4000));
+    assert_eq!(&buf[..n], b"hi");
+}
+#[test]
+fn send_to_waits_on_tx_full_until_the_device_drains() {
+    use core::future::Future;
+    use core::task::Context;
+    let stack = shared();
+    let sock = UdpSocket::bind(&stack, 4433).unwrap();
+    let dst = SocketAddrV4::new(PEER, 4000);
+    let counter = alloc::sync::Arc::new(CountWake(0.into()));
+    let waker = Waker::from(counter.clone());
+    let mut cx = Context::from_waker(&waker);
+    // Learn the peer's MAC, then block the device.
+    stack.borrow_mut().device_mut().inject(arp_request());
+    run(&mut stack.borrow_mut(), 0);
+    stack.borrow_mut().device_mut().set_tx_capacity(Some(0));
+    run(&mut stack.borrow_mut(), 1);
+    // Fill the socket queue; the device refuses everything, so a send must block.
+    let mut sent = 0;
+    let mut fut = loop {
+        let mut f = Box::pin(sock.send_to(b"x", dst));
+        if f.as_mut().poll(&mut cx).is_pending() {
+            break f;
+        }
+        sent += 1;
+        assert!(sent <= 2 * UDP_PACKETS, "send never blocked");
+    };
+    assert_eq!(wakes(&counter), 0);
+    // Completions free descriptors; the next poll drains the queue and wakes the sender.
+    stack.borrow_mut().device_mut().set_tx_capacity(None);
+    run(&mut stack.borrow_mut(), 2);
+    assert_eq!(wakes(&counter), 1);
+    assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+}
+
+mod icmp_echo_property {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// Feature: quack-unikernel, Property 7: ICMP echo reflects payload
+        ///
+        /// **Validates: Requirements 6.3**
+        #[test]
+        fn icmp_echo_reflects_payload(
+            ident in any::<u16>(),
+            seq_no in any::<u16>(),
+            data in proptest::collection::vec(any::<u8>(), 0..=1472),
+        ) {
+            let mut s = stack();
+            s.device_mut().inject(arp_request());
+            s.device_mut().inject(echo_frame(ident, seq_no, &data));
+            run(&mut s, 0);
+            let tx = s.device_mut().take_tx();
+            let replies: Vec<(u16, u16, Vec<u8>)> = tx
+                .iter()
+                .filter_map(|f| {
+                    let eth = EthernetFrame::new_checked(&f[..]).ok()?;
+                    let ip = Ipv4Packet::new_checked(eth.payload()).ok()?;
+                    let icmp = Icmpv4Packet::new_checked(ip.payload()).ok()?;
+                    match Icmpv4Repr::parse(&icmp, &ChecksumCapabilities::default()).ok()? {
+                        Icmpv4Repr::EchoReply { ident, seq_no, data } => {
+                            Some((ident, seq_no, data.to_vec()))
+                        }
+                        _ => None,
+                    }
+                })
+                .collect();
+            prop_assert_eq!(replies, vec![(ident, seq_no, data)]);
+        }
+    }
+}

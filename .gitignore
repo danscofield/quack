@@ -1,0 +1,18 @@
+/target
+/generated
+*.EFI
+*.img
+
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Secrets
+.env
+*.pem
+*.key
+
+# Logs
+*.log

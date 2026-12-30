@@ -1,0 +1,328 @@
+{
+  "pbtResults": {
+    "1.2 Write property test for guard layout round trip": {
+      "status": "passed",
+      "lastRunTimestamp": 1798663949149
+    },
+    "2.2 Write property test for mapped segments": {
+      "status": "passed",
+      "lastRunTimestamp": 1798663950758
+    },
+    "1.3 Write property test for emergency stack selection": {
+      "status": "passed",
+      "lastRunTimestamp": 1798664029110
+    },
+    "3.2 Write property test for overflow report content": {
+      "status": "passed",
+      "lastRunTimestamp": 1798664059989
+    },
+    "3.3 Write property test for non-guard faults": {
+      "status": "passed",
+      "lastRunTimestamp": 1798664074534
+    }
+  },
+  "executionHistory": {
+    "1.1 Add the layout API to `quack-kernel/src/percpu.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892618
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663898205
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663927817
+      }
+    ],
+    "1.2 Write property test for guard layout round trip": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892649
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663932906
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663996408
+      }
+    ],
+    "1.3 Write property test for emergency stack selection": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892684
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664005112
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664036774
+      }
+    ],
+    "1.4 Extend the unit tests in `percpu.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892716
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664006448
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664037146
+      }
+    ],
+    "2.1 Add `data_segments` to `quack-kernel/src/memmap.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892735
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663900621
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663928330
+      }
+    ],
+    "2.2 Write property test for mapped segments": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892760
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663934530
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663996929
+      }
+    ],
+    "3.1 Add `FaultInfo::stack_overflow` and `StackOverflowReport` to `quack-kernel/src/fault.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892791
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663936839
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663997725
+      }
+    ],
+    "3.2 Write property test for overflow report content": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892817
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664040666
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664081126
+      }
+    ],
+    "3.3 Write property test for non-guard faults": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892840
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664042248
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664081599
+      }
+    ],
+    "4. Checkpoint: host tests": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892865
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664085416
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664834877
+      }
+    ],
+    "5.1 Update `quack-kernel/linker.ld`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892890
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663901935
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663928808
+      }
+    ],
+    "5.2 Map the data range around the guards in `quack-kernel/src/mm.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892914
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663938833
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663998248
+      }
+    ],
+    "5.3 Add the emergency stack switch to `sync_current` in `quack-kernel/src/arch.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892959
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663940836
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663998816
+      }
+    ],
+    "5.4 Write an example test for the mapping failure message": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663892982
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664044649
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664082149
+      }
+    ],
+    "6.1 Add `Trigger::StackOverflow` to `quack-kernel/src/inject.rs`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663893007
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664046748
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664082763
+      }
+    ],
+    "6.2 Run the QEMU fault-injection tests": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663893033
+      },
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664087348
+      }
+    ],
+    "7. Final checkpoint": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663893065
+      }
+    ],
+    "2. Mapping plan in `memmap`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798663996958
+      }
+    ],
+    "1. Stack layout functions in `percpu`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664037171
+      }
+    ],
+    "3. Overflow report in `fault`": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664081633
+      }
+    ],
+    "5. Integrate with the image": [
+      {
+        "executionId": "395adddb-a671-48cc-8fc7-4e7769d2888e",
+        "chatSessionId": "sess_7cb4aa8a-569a-4d71-89e9-7bf0ecf7c08c",
+        "timestamp": 1798664082179
+      }
+    ]
+  }
+}

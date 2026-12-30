@@ -1,0 +1,26 @@
+[package]
+name = "quack-net"
+description = "smoltcp wrapper and async UDP socket."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+smoltcp = { version = "0.14", default-features = false, features = [
+    "alloc",
+    "medium-ethernet",
+    "proto-ipv4",
+    "proto-dhcpv4",
+    "socket-udp",
+    "socket-dhcpv4",
+    "auto-icmp-echo-reply",
+] }
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+[features]
+# In-memory `NetDevice` for other crates' dev-dependencies.
+mock = []

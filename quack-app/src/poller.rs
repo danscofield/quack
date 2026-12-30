@@ -1,0 +1,166 @@
+//! Per-core network state and the [`NetPoller`] adapter the executor calls on every idle turn.
+//!
+//! Each core that has a queue pair owns a [`NetStack`] in its slot. Only that core touches
+//! its slot, which is why the slots can live in a `static`.
+use crate::app::{log, stats};
+use crate::device::CoreNic;
+use crate::stats::{ENA_NAMES, LOG_DROPPED, Mirror, MirrorSet, NET_NAMES, ena_values, net_values};
+use alloc::rc::Rc;
+use core::cell::{RefCell, UnsafeCell};
+use core::net::Ipv4Addr;
+use core::sync::atomic::Ordering;
+use quack_http3::DrainHandle;
+use quack_kernel::percpu::MAX_CORES;
+use quack_kernel::platform;
+use quack_kernel::runtime::NetPoller;
+use quack_net::{Instant, Lease, NetStack, SharedStack};
+use std::sync::{Mutex, PoisonError};
+
+/// The address core 0 obtained from DHCP. Other cores adopt it, since RSS spreads clients over
+/// all queues but the machine has one IPv4 address.
+static LEASE: Mutex<Option<Lease>> = Mutex::new(None);
+
+/// Everything one core keeps next to its network stack.
+pub struct CoreState {
+    core: usize,
+    stack: SharedStack<CoreNic>,
+    net: MirrorSet<8>,
+    ena: MirrorSet<6>,
+    log_dropped: Option<Mirror>,
+    last_rx: u64,
+    last_tx: u64,
+    addr: Option<Ipv4Addr>,
+    published: Option<Lease>,
+    drain: Option<DrainHandle>,
+    open: usize,
+    next_deadline_us: Option<u64>,
+}
+
+struct Slot(UnsafeCell<Option<CoreState>>);
+// SAFETY: slot `n` is only accessed by core `n` (see `with_core`).
+unsafe impl Sync for Slot {}
+static SLOTS: [Slot; MAX_CORES] = [const { Slot(UnsafeCell::new(None)) }; MAX_CORES];
+
+fn with_core<R>(core: usize, f: impl FnOnce(&mut CoreState) -> R) -> Option<R> {
+    let slot = SLOTS.get(core)?;
+    // SAFETY: only core `core` calls this for its slot, and never reentrantly: `f` does not call
+    // back into this module while holding the reference.
+    let st = unsafe { (*slot.0.get()).as_mut() }?;
+    Some(f(st))
+}
+
+fn instant(now_us: u64) -> Instant {
+    Instant::from_micros(i64::try_from(now_us).unwrap_or(i64::MAX))
+}
+
+/// Creates this core's network stack over `device` (which starts DHCP) and stores it in the
+/// core's slot. Call on that core.
+pub fn install(core: usize, device: CoreNic) {
+    let mut stack = NetStack::new(device, instant(platform::now_micros()));
+    stack.set_log(|line| log().warn("net", format_args!("{line}")));
+    let reg = stats();
+    let st = CoreState {
+        core,
+        stack: Rc::new(RefCell::new(stack)),
+        net: MirrorSet::new(reg, &NET_NAMES),
+        ena: MirrorSet::new(reg, &ENA_NAMES),
+        // The logger is shared, so only one core mirrors its counter.
+        log_dropped: (core == 0).then(|| Mirror::new(reg, LOG_DROPPED)),
+        last_rx: 0,
+        last_tx: 0,
+        addr: None,
+        published: None,
+        drain: None,
+        open: 0,
+        next_deadline_us: None,
+    };
+    // SAFETY: called once on core `core` before its runtime starts.
+    unsafe { *SLOTS[core].0.get() = Some(st) };
+}
+
+/// This core's stack, if it has a queue pair.
+pub fn stack(core: usize) -> Option<SharedStack<CoreNic>> {
+    with_core(core, |st| Rc::clone(&st.stack))
+}
+
+/// Connects the core's QUIC server to address-change and shutdown draining and to the
+/// open-connection count the power-off logic waits on.
+pub fn set_drain(core: usize, handle: DrainHandle) {
+    with_core(core, |st| st.drain = Some(handle));
+}
+
+impl CoreState {
+    fn poll(&mut self) -> bool {
+        let now_us = platform::now_micros();
+        let (result, addr, lease, counters, driver) = {
+            let mut s = self.stack.borrow_mut();
+            let result = s.poll(instant(now_us));
+            (result, s.ipv4_addr(), s.lease().cloned(), s.counters(), s.device_mut().driver_counters())
+        };
+        self.next_deadline_us = result.next_deadline.and_then(|d| u64::try_from(d.total_micros()).ok());
+        self.net.sync(net_values(&counters));
+        if let Some(d) = driver {
+            self.ena.sync(ena_values(&d));
+        }
+        if let Some(m) = &mut self.log_dropped {
+            m.sync(log().dropped_counter().load(Ordering::Relaxed));
+        }
+        self.track_address(addr, lease);
+        self.track_connections();
+        let moved = counters.rx_frames != self.last_rx || counters.tx_frames != self.last_tx;
+        (self.last_rx, self.last_tx) = (counters.rx_frames, counters.tx_frames);
+        moved || result.sockets_changed || result.address_changed
+    }
+
+    fn track_address(&mut self, addr: Option<Ipv4Addr>, lease: Option<Lease>) {
+        let mut shared = LEASE.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.core == 0 {
+            if let Some(l) = lease.filter(|l| self.published.as_ref() != Some(l)) {
+                log().info("dhcp", format_args!("lease {} router {:?}", l.address, l.router));
+                *shared = Some(l.clone());
+                self.published = Some(l);
+            }
+        } else if addr.is_none()
+            && let Some(l) = shared.clone()
+        {
+            self.stack.borrow_mut().set_static_ipv4(l.address, l.router);
+        }
+        // A replaced or removed address ends the server's usefulness: drain it (Requirement 6).
+        let now = self.stack.borrow().ipv4_addr();
+        if self.addr.is_some() && now != self.addr {
+            log().warn("net", format_args!("address changed from {:?} to {now:?}; draining", self.addr));
+            if let Some(h) = &self.drain {
+                h.drain();
+            }
+        }
+        self.addr = now;
+    }
+
+    fn track_connections(&mut self) {
+        let Some(h) = &self.drain else { return };
+        if platform::SHUTDOWN.is_draining() {
+            h.drain();
+        }
+        let open = h.open_connections();
+        for _ in self.open..open {
+            platform::SHUTDOWN.connection_opened();
+        }
+        for _ in open..self.open {
+            platform::SHUTDOWN.connection_closed();
+        }
+        self.open = open;
+    }
+}
+
+/// The [`NetPoller`] shared by all cores. Each call works on the calling core's own slot.
+#[derive(Debug)]
+pub struct Poller;
+
+impl NetPoller for Poller {
+    fn poll(&self, core: usize) -> bool {
+        with_core(core, CoreState::poll).unwrap_or(false)
+    }
+    fn next_deadline_us(&self, core: usize) -> Option<u64> {
+        with_core(core, |st| st.next_deadline_us).flatten()
+    }
+}

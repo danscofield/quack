@@ -1,0 +1,900 @@
+//! smoltcp wrapper and async UDP socket.
+//!
+//! [`NetStack`] drives a smoltcp `Interface` over any [`NetDevice`]. Received frames are
+//! validated and counted before smoltcp sees them, so every frame ends up in exactly one of
+//! the `rx_*` counters of [`NetCounters`].
+#![cfg_attr(not(test), no_std)]
+extern crate alloc;
+
+#[cfg(any(test, feature = "mock"))]
+pub mod mem;
+
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+use core::future::poll_fn;
+use core::net::{Ipv4Addr, SocketAddrV4};
+use core::task::{Poll, Waker};
+use core::time::Duration as CoreDuration;
+
+use smoltcp::iface::{Config, Interface, PollResult as IfacePollResult, SocketHandle, SocketSet};
+use smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
+use smoltcp::socket::{dhcpv4, udp};
+use smoltcp::wire::{
+    ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, HardwareAddress,
+    Icmpv4Packet, IpAddress, IpCidr, IpEndpoint, IpProtocol, Ipv4Cidr, Ipv4Packet, UdpPacket,
+};
+
+pub use smoltcp::time::{Duration, Instant};
+
+/// Length of an Ethernet header, which smoltcp counts as part of the device MTU.
+const ETHERNET_HEADER_LEN: usize = 14;
+/// Frames pulled from the device per `poll_rx` call.
+const RX_BUDGET: usize = 64;
+/// DHCP backoff bounds in seconds (Requirement 6.6).
+const DHCP_BACKOFF_MIN_SECS: u64 = 1;
+const DHCP_BACKOFF_MAX_SECS: u64 = 64;
+/// UDP client port, used to accept DHCP replies before an address is configured.
+const DHCP_CLIENT_PORT: u16 = 68;
+const UDP_PACKETS: usize = 32;
+const UDP_BYTES: usize = 64 * 1024;
+
+/// The device has no free transmit descriptors or buffers right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxFull;
+
+/// A layer 2 device the stack runs over.
+pub trait NetDevice {
+    /// The hardware address of the device.
+    fn mac(&self) -> [u8; 6];
+    /// The IP MTU, excluding the 14 byte Ethernet header.
+    fn mtu(&self) -> usize;
+    /// Queue one frame for transmission. The device copies it.
+    ///
+    /// # Errors
+    /// Returns [`TxFull`] when the frame cannot be queued yet.
+    fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull>;
+    /// Pass up to `budget` received frames to `sink` and return how many were passed.
+    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize;
+}
+
+/// Delay before DHCP retry number `attempt` (zero based): 1 s doubling up to 64 s.
+#[must_use]
+pub fn dhcp_backoff(attempt: u32) -> CoreDuration {
+    let secs = if attempt >= 6 {
+        DHCP_BACKOFF_MAX_SECS
+    } else {
+        (DHCP_BACKOFF_MIN_SECS << attempt).min(DHCP_BACKOFF_MAX_SECS)
+    };
+    CoreDuration::from_secs(secs)
+}
+
+/// Frame and drop counters. Every received frame increments `rx_frames` and exactly one of
+/// `rx_accepted`, `rx_filtered`, and the `rx_dropped_*` counters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetCounters {
+    /// Frames pulled from the device.
+    pub rx_frames: u64,
+    /// Frames handed to smoltcp.
+    pub rx_accepted: u64,
+    /// Valid frames not addressed to this stack (MAC, IP, or protocol filtering).
+    pub rx_filtered: u64,
+    /// Frames with an invalid checksum or a malformed header.
+    pub rx_dropped_net: u64,
+    /// IPv4 datagrams larger than the MTU.
+    pub rx_dropped_oversize: u64,
+    /// IPv4 fragments, which are not reassembled.
+    pub rx_dropped_fragment: u64,
+    /// Frames sent to the device.
+    pub tx_frames: u64,
+    /// Times the device reported [`TxFull`] and the frame was held back.
+    pub tx_stalled: u64,
+}
+
+impl NetCounters {
+    /// Frames discarded for any reason.
+    #[must_use]
+    pub fn rx_dropped(&self) -> u64 {
+        self.rx_dropped_net + self.rx_dropped_oversize + self.rx_dropped_fragment
+    }
+}
+
+/// Address configuration obtained from DHCP (or set statically).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lease {
+    pub address: Ipv4Cidr,
+    pub router: Option<Ipv4Addr>,
+    pub dns_servers: Vec<Ipv4Addr>,
+}
+
+/// Result of [`NetStack::poll`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PollResult {
+    /// When `poll` should run again if nothing arrives sooner.
+    pub next_deadline: Option<Instant>,
+    /// Socket state may have changed, so sockets should be checked.
+    pub sockets_changed: bool,
+    /// The interface address was replaced or removed; the QUIC server must drain.
+    pub address_changed: bool,
+}
+
+/// Handle to a UDP socket owned by a [`NetStack`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UdpSocketHandle(SocketHandle);
+
+/// Errors from [`NetStack::udp_bind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindError {
+    /// Port zero or otherwise unusable.
+    Invalid,
+    /// Another socket already owns the port.
+    InUse,
+}
+
+/// Errors from [`NetStack::udp_recv_from`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecvError {
+    /// No datagram is queued.
+    Empty,
+    /// The datagram did not fit the buffer.
+    Truncated,
+    /// The handle does not refer to a UDP socket.
+    BadHandle,
+}
+
+/// Errors from [`NetStack::udp_send_to`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendError {
+    /// The socket send queue is full; retry after the next poll.
+    BufferFull,
+    /// No route or source address for the destination.
+    Unaddressable,
+    /// The handle does not refer to a UDP socket.
+    BadHandle,
+}
+
+type LogSink = Box<dyn FnMut(&str)>;
+/// Wakers of the tasks waiting on one socket.
+#[derive(Debug, Default)]
+struct Waiter {
+    rx: Option<Waker>,
+    tx: Option<Waker>,
+}
+
+/// IPv4/UDP/ICMP/ARP/DHCP network stack over a [`NetDevice`].
+pub struct NetStack<D: NetDevice> {
+    device: D,
+    iface: Interface,
+    sockets: SocketSet<'static>,
+    dhcp: Option<SocketHandle>,
+    rx_queue: VecDeque<Vec<u8>>,
+    pending_tx: Option<Vec<u8>>,
+    counters: NetCounters,
+    lease: Option<Lease>,
+    dhcp_attempt: u32,
+    dhcp_deadline: Instant,
+    waiters: Vec<(SocketHandle, Waiter)>,
+    log: Option<LogSink>,
+    mac: EthernetAddress,
+    mtu: usize,
+}
+
+impl<D: NetDevice> core::fmt::Debug for NetStack<D> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NetStack")
+            .field("counters", &self.counters)
+            .field("lease", &self.lease)
+            .field("dhcp_attempt", &self.dhcp_attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: NetDevice> NetStack<D> {
+    /// Create the stack and start DHCP. Call once the link is ready.
+    pub fn new(mut device: D, now: Instant) -> Self {
+        let mac = EthernetAddress(device.mac());
+        let mtu = device.mtu();
+        let mut rx_queue = VecDeque::new();
+        let mut pending_tx = None;
+        let mut counters = NetCounters::default();
+        let iface = {
+            let mut phy = Phy::new(
+                &mut device,
+                &mut rx_queue,
+                &mut pending_tx,
+                &mut counters,
+                mtu,
+            );
+            Interface::new(Config::new(HardwareAddress::Ethernet(mac)), &mut phy, now)
+        };
+        let mut sockets = SocketSet::new(Vec::new());
+        let mut dhcp = dhcpv4::Socket::new();
+        // The wrapper owns the retry schedule, so smoltcp's own discover resend stays out of
+        // the way.
+        let mut retry = dhcp.get_retry_config();
+        retry.discover_timeout = Duration::from_secs(DHCP_BACKOFF_MAX_SECS);
+        dhcp.set_retry_config(retry);
+        let dhcp = sockets.add(dhcp);
+        Self {
+            device,
+            iface,
+            sockets,
+            dhcp: Some(dhcp),
+            rx_queue,
+            pending_tx,
+            counters,
+            lease: None,
+            dhcp_attempt: 0,
+            dhcp_deadline: now + Duration::from(dhcp_backoff(0)),
+            waiters: Vec::new(),
+            log: None,
+            mac,
+            mtu,
+        }
+    }
+
+    /// Set where DHCP failures and lease changes are written (the Console).
+    pub fn set_log(&mut self, sink: impl FnMut(&str) + 'static) {
+        self.log = Some(Box::new(sink));
+    }
+
+    /// Configure a static address and stop DHCP.
+    pub fn set_static_ipv4(&mut self, address: Ipv4Cidr, router: Option<Ipv4Addr>) {
+        if let Some(h) = self.dhcp.take() {
+            self.sockets.remove(h);
+        }
+        self.install_address(address, router);
+        self.lease = Some(Lease {
+            address,
+            router,
+            dns_servers: Vec::new(),
+        });
+    }
+
+    /// The device, for inspection.
+    pub fn device(&self) -> &D {
+        &self.device
+    }
+
+    /// The device, mutably.
+    pub fn device_mut(&mut self) -> &mut D {
+        &mut self.device
+    }
+
+    /// The counters.
+    pub fn counters(&self) -> NetCounters {
+        self.counters
+    }
+
+    /// The current lease, if any.
+    pub fn lease(&self) -> Option<&Lease> {
+        self.lease.as_ref()
+    }
+
+    /// The hardware address.
+    pub fn mac(&self) -> [u8; 6] {
+        self.mac.0
+    }
+
+    /// The configured IPv4 address.
+    pub fn ipv4_addr(&self) -> Option<Ipv4Addr> {
+        self.iface.ipv4_addr()
+    }
+
+    /// Number of DHCP attempts that have timed out since the last lease.
+    pub fn dhcp_failures(&self) -> u32 {
+        self.dhcp_attempt
+    }
+
+    /// Bind a UDP socket to `port` on all addresses.
+    ///
+    /// # Errors
+    /// [`BindError::Invalid`] for port zero, [`BindError::InUse`] if the port is bound.
+    pub fn udp_bind(&mut self, port: u16) -> Result<UdpSocketHandle, BindError> {
+        if port == 0 {
+            return Err(BindError::Invalid);
+        }
+        let in_use = self.sockets.iter().any(
+            |(_, s)| matches!(s, smoltcp::socket::Socket::Udp(u) if u.endpoint().port == port),
+        );
+        if in_use {
+            return Err(BindError::InUse);
+        }
+        let buffer = || {
+            udp::PacketBuffer::new(
+                vec![udp::PacketMetadata::EMPTY; UDP_PACKETS],
+                vec![0; UDP_BYTES],
+            )
+        };
+        let mut socket = udp::Socket::new(buffer(), buffer());
+        socket.bind(port).map_err(|_| BindError::Invalid)?;
+        Ok(UdpSocketHandle(self.sockets.add(socket)))
+    }
+
+    /// Close and remove a UDP socket. A handle that is already closed is ignored.
+    pub fn udp_close(&mut self, handle: UdpSocketHandle) {
+        if self.udp_mut(handle).is_some() {
+            self.sockets.remove(handle.0);
+        }
+        // Tasks still waiting on the socket are woken so they see it closed.
+        if let Some(i) = self.waiters.iter().position(|(h, _)| *h == handle.0) {
+            let (_, w) = self.waiters.swap_remove(i);
+            w.rx.into_iter().chain(w.tx).for_each(Waker::wake);
+        }
+    }
+
+    fn udp_mut(&mut self, handle: UdpSocketHandle) -> Option<&mut udp::Socket<'static>> {
+        self.sockets
+            .iter_mut()
+            .find(|(h, _)| *h == handle.0)
+            .and_then(|(_, s)| <udp::Socket as smoltcp::socket::AnySocket>::downcast_mut(s))
+    }
+
+    /// Take the next datagram queued for the socket.
+    ///
+    /// # Errors
+    /// See [`RecvError`].
+    pub fn udp_recv_from(
+        &mut self,
+        handle: UdpSocketHandle,
+        buf: &mut [u8],
+    ) -> Result<(usize, SocketAddrV4), RecvError> {
+        let socket = self.udp_mut(handle).ok_or(RecvError::BadHandle)?;
+        match socket.recv_slice(buf) {
+            Ok((n, meta)) => match meta.endpoint.addr {
+                IpAddress::Ipv4(a) => Ok((n, SocketAddrV4::new(a, meta.endpoint.port))),
+            },
+            Err(udp::RecvError::Exhausted) => Err(RecvError::Empty),
+            Err(udp::RecvError::Truncated) => Err(RecvError::Truncated),
+        }
+    }
+
+    /// Queue a datagram. It leaves on the next [`poll`](Self::poll).
+    ///
+    /// # Errors
+    /// See [`SendError`].
+    pub fn udp_send_to(
+        &mut self,
+        handle: UdpSocketHandle,
+        buf: &[u8],
+        dst: SocketAddrV4,
+    ) -> Result<(), SendError> {
+        let socket = self.udp_mut(handle).ok_or(SendError::BadHandle)?;
+        let endpoint = IpEndpoint::new(IpAddress::Ipv4(*dst.ip()), dst.port());
+        socket.send_slice(buf, endpoint).map_err(|e| match e {
+            udp::SendError::BufferFull => SendError::BufferFull,
+            udp::SendError::Unaddressable => SendError::Unaddressable,
+        })
+    }
+
+    /// Whether a frame is held back because the device reported [`TxFull`].
+    pub fn tx_blocked(&self) -> bool {
+        self.pending_tx.is_some()
+    }
+
+    /// Run the stack: receive frames, process sockets, transmit, and advance DHCP.
+    pub fn poll(&mut self, now: Instant) -> PollResult {
+        let mut result = PollResult {
+            next_deadline: None,
+            sockets_changed: false,
+            address_changed: false,
+        };
+        self.dhcp_retry_step(now);
+        loop {
+            let pulled = self.pull_rx();
+            let r = {
+                let mut phy = Phy::new(
+                    &mut self.device,
+                    &mut self.rx_queue,
+                    &mut self.pending_tx,
+                    &mut self.counters,
+                    self.mtu,
+                );
+                self.iface.poll(now, &mut phy, &mut self.sockets)
+            };
+            if r == IfacePollResult::SocketStateChanged {
+                result.sockets_changed = true;
+            }
+            if self.process_dhcp_events(now) {
+                result.address_changed = true;
+            }
+            if pulled == 0 {
+                break;
+            }
+        }
+        let iface_at = self.iface.poll_at(now, &self.sockets);
+        let dhcp_at = (self.dhcp.is_some() && self.lease.is_none()).then_some(self.dhcp_deadline);
+        result.next_deadline = match (iface_at, dhcp_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.wake_ready();
+        result
+    }
+
+    fn waiter(&mut self, handle: UdpSocketHandle) -> &mut Waiter {
+        let i = self
+            .waiters
+            .iter()
+            .position(|(h, _)| *h == handle.0)
+            .unwrap_or_else(|| {
+                self.waiters.push((handle.0, Waiter::default()));
+                self.waiters.len() - 1
+            });
+        &mut self.waiters[i].1
+    }
+
+    /// Wake tasks whose socket can now receive or send. Called at the end of every
+    /// [`poll`](Self::poll), which is also where descriptors freed by Tx completions are
+    /// reused, so a sender blocked on a full device resumes here.
+    fn wake_ready(&mut self) {
+        for (handle, waiter) in &mut self.waiters {
+            let Some(socket) = self
+                .sockets
+                .iter_mut()
+                .find(|(h, _)| h == handle)
+                .and_then(|(_, s)| <udp::Socket as smoltcp::socket::AnySocket>::downcast_mut(s))
+            else {
+                continue;
+            };
+            if socket.can_recv() {
+                if let Some(w) = waiter.rx.take() {
+                    w.wake();
+                }
+            }
+            if socket.can_send() {
+                if let Some(w) = waiter.tx.take() {
+                    w.wake();
+                }
+            }
+        }
+    }
+
+    fn pull_rx(&mut self) -> usize {
+        let budget = RX_BUDGET.saturating_sub(self.rx_queue.len());
+        if budget == 0 {
+            return 0;
+        }
+        let cidr = self.cidr();
+        let (mac, mtu) = (self.mac, self.mtu);
+        let counters = &mut self.counters;
+        let queue = &mut self.rx_queue;
+        self.device.poll_rx(budget, &mut |frame| {
+            counters.rx_frames += 1;
+            match classify(frame, mac, cidr, mtu) {
+                Verdict::Accept => {
+                    counters.rx_accepted += 1;
+                    queue.push_back(frame.to_vec());
+                }
+                Verdict::Filtered => counters.rx_filtered += 1,
+                Verdict::Malformed => counters.rx_dropped_net += 1,
+                Verdict::Oversize => counters.rx_dropped_oversize += 1,
+                Verdict::Fragment => counters.rx_dropped_fragment += 1,
+            }
+        })
+    }
+
+    fn cidr(&self) -> Option<Ipv4Cidr> {
+        self.iface.ip_addrs().first().map(|c| match c {
+            IpCidr::Ipv4(c) => *c,
+        })
+    }
+
+    fn emit(&mut self, msg: &str) {
+        if let Some(log) = self.log.as_mut() {
+            log(msg);
+        }
+    }
+
+    /// Restart discovery with a longer delay when no lease arrived in time.
+    fn dhcp_retry_step(&mut self, now: Instant) {
+        let Some(handle) = self.dhcp else { return };
+        if self.lease.is_some() || now < self.dhcp_deadline {
+            return;
+        }
+        let waited = dhcp_backoff(self.dhcp_attempt);
+        self.dhcp_attempt = self.dhcp_attempt.saturating_add(1);
+        let next = dhcp_backoff(self.dhcp_attempt);
+        self.dhcp_deadline = now + Duration::from(next);
+        self.sockets.get_mut::<dhcpv4::Socket>(handle).reset();
+        let msg = format!(
+            "net: dhcp: no lease after {}s (failure {}), retrying in {}s",
+            waited.as_secs(),
+            self.dhcp_attempt,
+            next.as_secs()
+        );
+        self.emit(&msg);
+    }
+
+    #[allow(clippy::redundant_closure_for_method_calls)] // `heapless::Vec::clear` is not nameable
+    /// Apply DHCP events. Returns true if the interface address was replaced or removed.
+    fn process_dhcp_events(&mut self, now: Instant) -> bool {
+        enum Event {
+            Configured(Lease),
+            Deconfigured,
+        }
+        let Some(handle) = self.dhcp else {
+            return false;
+        };
+        let event = self
+            .sockets
+            .get_mut::<dhcpv4::Socket>(handle)
+            .poll()
+            .map(|e| match e {
+                dhcpv4::Event::Configured(c) => Event::Configured(Lease {
+                    address: c.address,
+                    router: c.router,
+                    dns_servers: c.dns_servers.iter().copied().collect(),
+                }),
+                dhcpv4::Event::Deconfigured => Event::Deconfigured,
+            });
+        match event {
+            None => false,
+            Some(Event::Configured(lease)) => {
+                let previous = self.lease.as_ref().map(|l| l.address);
+                // A renewal keeps the same address and leaves interface and sockets untouched.
+                let changed = previous != Some(lease.address);
+                if changed {
+                    self.install_address(lease.address, lease.router);
+                } else {
+                    self.install_route(lease.router);
+                }
+                self.dhcp_attempt = 0;
+                let msg = format!(
+                    "net: dhcp: lease {} router {:?}",
+                    lease.address, lease.router
+                );
+                self.lease = Some(lease);
+                self.emit(&msg);
+                changed && previous.is_some()
+            }
+            // smoltcp reports an initial `Deconfigured` before any lease; there is nothing to undo.
+            Some(Event::Deconfigured) if self.lease.is_none() => false,
+            Some(Event::Deconfigured) => {
+                let had = self.lease.take().is_some();
+                self.iface.update_ip_addrs(|addrs| addrs.clear());
+                self.iface.routes_mut().remove_default_ipv4_route();
+                self.dhcp_attempt = 0;
+                self.dhcp_deadline = now + Duration::from(dhcp_backoff(0));
+                self.emit("net: dhcp: lease lost");
+                had
+            }
+        }
+    }
+
+    fn install_address(&mut self, address: Ipv4Cidr, router: Option<Ipv4Addr>) {
+        self.iface.update_ip_addrs(|addrs| {
+            addrs.clear();
+            // Capacity is at least one, so the push cannot fail on an empty list.
+            let _ = addrs.push(IpCidr::Ipv4(address));
+        });
+        self.install_route(router);
+    }
+
+    fn install_route(&mut self, router: Option<Ipv4Addr>) {
+        let table = self.iface.routes_mut();
+        match router {
+            Some(r) => {
+                // A full table only loses the default route, which is reported by the lease.
+                let _ = table.add_default_ipv4_route(r);
+            }
+            None => {
+                table.remove_default_ipv4_route();
+            }
+        }
+    }
+}
+
+/// Errors from [`UdpSocket`] operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UdpError {
+    /// The datagram did not fit the receive buffer and was discarded.
+    Truncated,
+    /// No route or source address for the destination.
+    Unaddressable,
+    /// The socket was closed.
+    Closed,
+}
+/// A stack shared between the executor loop that polls it and the sockets that use it.
+/// The unikernel runs on one core, so `Rc<RefCell<..>>` is enough.
+pub type SharedStack<D> = Rc<RefCell<NetStack<D>>>;
+/// Async UDP socket over a [`SharedStack`]. The socket is closed when dropped.
+///
+/// Tasks sleep until the executor calls [`NetStack::poll`], which wakes them when data
+/// arrives or send space frees up. Nothing is dropped silently: a datagram that cannot be
+/// queued makes `send_to` wait.
+pub struct UdpSocket<D: NetDevice> {
+    stack: SharedStack<D>,
+    handle: UdpSocketHandle,
+}
+impl<D: NetDevice> core::fmt::Debug for UdpSocket<D> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("UdpSocket")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+impl<D: NetDevice> UdpSocket<D> {
+    /// Bind a socket to `port` on `stack`.
+    ///
+    /// # Errors
+    /// See [`BindError`].
+    pub fn bind(stack: &SharedStack<D>, port: u16) -> Result<Self, BindError> {
+        let handle = stack.borrow_mut().udp_bind(port)?;
+        Ok(Self {
+            stack: Rc::clone(stack),
+            handle,
+        })
+    }
+    /// The underlying handle.
+    #[must_use]
+    pub fn handle(&self) -> UdpSocketHandle {
+        self.handle
+    }
+    /// The interface's current IPv4 address, if one is configured.
+    #[must_use]
+    pub fn local_ipv4(&self) -> Option<Ipv4Addr> {
+        self.stack.borrow().ipv4_addr()
+    }
+
+    /// Wait for a datagram and copy it into `buf`.
+    ///
+    /// # Errors
+    /// [`UdpError::Truncated`] if it did not fit, [`UdpError::Closed`] if the socket is gone.
+    pub async fn recv_from(&self, buf: &mut [u8]) -> Result<(usize, SocketAddrV4), UdpError> {
+        poll_fn(|cx| {
+            let mut stack = self.stack.borrow_mut();
+            match stack.udp_recv_from(self.handle, buf) {
+                Ok(r) => Poll::Ready(Ok(r)),
+                Err(RecvError::Truncated) => Poll::Ready(Err(UdpError::Truncated)),
+                Err(RecvError::BadHandle) => Poll::Ready(Err(UdpError::Closed)),
+                Err(RecvError::Empty) => {
+                    stack.waiter(self.handle).rx = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+    /// Queue a datagram for `dst`, waiting while the send queue is full. The queue drains as
+    /// [`NetStack::poll`] hands frames to the device, which in turn waits on `TxFull` until
+    /// Tx completions free descriptors.
+    ///
+    /// # Errors
+    /// [`UdpError::Unaddressable`] or [`UdpError::Closed`].
+    pub async fn send_to(&self, buf: &[u8], dst: SocketAddrV4) -> Result<(), UdpError> {
+        poll_fn(|cx| {
+            let mut stack = self.stack.borrow_mut();
+            match stack.udp_send_to(self.handle, buf, dst) {
+                Ok(()) => Poll::Ready(Ok(())),
+                Err(SendError::Unaddressable) => Poll::Ready(Err(UdpError::Unaddressable)),
+                Err(SendError::BadHandle) => Poll::Ready(Err(UdpError::Closed)),
+                Err(SendError::BufferFull) => {
+                    stack.waiter(self.handle).tx = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+impl<D: NetDevice> Drop for UdpSocket<D> {
+    fn drop(&mut self) {
+        if let Ok(mut stack) = self.stack.try_borrow_mut() {
+            stack.udp_close(self.handle);
+        }
+    }
+}
+enum Verdict {
+    Accept,
+    Filtered,
+    Malformed,
+    Oversize,
+    Fragment,
+}
+
+/// Decide what to do with a received frame before smoltcp sees it.
+fn classify(frame: &[u8], mac: EthernetAddress, cidr: Option<Ipv4Cidr>, mtu: usize) -> Verdict {
+    let Ok(eth) = EthernetFrame::new_checked(frame) else {
+        return Verdict::Malformed;
+    };
+    let dst = eth.dst_addr();
+    if !(dst == mac || dst.is_broadcast() || dst.is_multicast()) {
+        return Verdict::Filtered;
+    }
+    match eth.ethertype() {
+        EthernetProtocol::Arp => {
+            let Ok(packet) = ArpPacket::new_checked(eth.payload()) else {
+                return Verdict::Malformed;
+            };
+            let Ok(ArpRepr::EthernetIpv4 {
+                target_protocol_addr,
+                ..
+            }) = ArpRepr::parse(&packet)
+            else {
+                return Verdict::Malformed;
+            };
+            match cidr {
+                Some(c) if c.address() == target_protocol_addr => Verdict::Accept,
+                _ => Verdict::Filtered,
+            }
+        }
+        EthernetProtocol::Ipv4 => classify_ipv4(eth.payload(), cidr, mtu),
+        _ => Verdict::Filtered,
+    }
+}
+
+fn classify_ipv4(bytes: &[u8], cidr: Option<Ipv4Cidr>, mtu: usize) -> Verdict {
+    let Ok(ip) = Ipv4Packet::new_checked(bytes) else {
+        return Verdict::Malformed;
+    };
+    if !ip.verify_checksum() {
+        return Verdict::Malformed;
+    }
+    if usize::from(ip.total_len()) > mtu {
+        return Verdict::Oversize;
+    }
+    if ip.more_frags() || ip.frag_offset() != 0 {
+        return Verdict::Fragment;
+    }
+    let (src, dst) = (ip.src_addr(), ip.dst_addr());
+    let payload = ip.payload();
+    let protocol = ip.next_header();
+    // Transport checksums are verified here so a bad datagram is counted as dropped.
+    let addresses = (IpAddress::Ipv4(src), IpAddress::Ipv4(dst));
+    let udp_port = if protocol == IpProtocol::Udp {
+        let Ok(udp) = UdpPacket::new_checked(payload) else {
+            return Verdict::Malformed;
+        };
+        if !udp.verify_checksum(&addresses.0, &addresses.1) {
+            return Verdict::Malformed;
+        }
+        Some(udp.dst_port())
+    } else {
+        None
+    };
+    if protocol == IpProtocol::Icmp {
+        let Ok(icmp) = Icmpv4Packet::new_checked(payload) else {
+            return Verdict::Malformed;
+        };
+        if !icmp.verify_checksum() {
+            return Verdict::Malformed;
+        }
+    }
+    let for_us = match cidr {
+        Some(c) => dst == c.address() || Some(dst) == c.broadcast() || dst.is_broadcast(),
+        // Before a lease only DHCP replies are of interest.
+        None => udp_port == Some(DHCP_CLIENT_PORT),
+    };
+    if for_us {
+        Verdict::Accept
+    } else {
+        Verdict::Filtered
+    }
+}
+
+/// Adapter from [`NetDevice`] to smoltcp's `Device`. Received frames come from a queue filled
+/// by [`NetStack::pull_rx`]. A frame the device refuses with [`TxFull`] is kept in `pending`
+/// and `transmit` returns `None` until it has been sent, so nothing is lost.
+struct Phy<'a, D: NetDevice> {
+    device: &'a mut D,
+    rx: &'a mut VecDeque<Vec<u8>>,
+    pending: &'a mut Option<Vec<u8>>,
+    counters: &'a mut NetCounters,
+    mtu: usize,
+}
+
+impl<'a, D: NetDevice> Phy<'a, D> {
+    fn new(
+        device: &'a mut D,
+        rx: &'a mut VecDeque<Vec<u8>>,
+        pending: &'a mut Option<Vec<u8>>,
+        counters: &'a mut NetCounters,
+        mtu: usize,
+    ) -> Self {
+        Self {
+            device,
+            rx,
+            pending,
+            counters,
+            mtu,
+        }
+    }
+
+    /// Retry the held frame. Returns true when nothing is held afterwards.
+    fn flush_pending(&mut self) -> bool {
+        let Some(frame) = self.pending.take() else {
+            return true;
+        };
+        if self.device.try_send(&frame).is_ok() {
+            self.counters.tx_frames += 1;
+            true
+        } else {
+            *self.pending = Some(frame);
+            false
+        }
+    }
+}
+
+struct RxTok(Vec<u8>);
+
+impl phy::RxToken for RxTok {
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        f(&self.0)
+    }
+}
+
+struct TxTok<'a, D: NetDevice> {
+    device: &'a mut D,
+    pending: &'a mut Option<Vec<u8>>,
+    counters: &'a mut NetCounters,
+}
+
+impl<D: NetDevice> phy::TxToken for TxTok<'_, D> {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+        let mut buf = vec![0; len];
+        let r = f(&mut buf);
+        if self.device.try_send(&buf).is_ok() {
+            self.counters.tx_frames += 1;
+        } else {
+            self.counters.tx_stalled += 1;
+            *self.pending = Some(buf);
+        }
+        r
+    }
+}
+
+impl<D: NetDevice> Device for Phy<'_, D> {
+    type RxToken<'t>
+        = RxTok
+    where
+        Self: 't;
+    type TxToken<'t>
+        = TxTok<'t, D>
+    where
+        Self: 't;
+
+    fn receive(&mut self, _timestamp: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+        if !self.flush_pending() {
+            return None;
+        }
+        let frame = self.rx.pop_front()?;
+        Some((
+            RxTok(frame),
+            TxTok {
+                device: &mut *self.device,
+                pending: &mut *self.pending,
+                counters: &mut *self.counters,
+            },
+        ))
+    }
+
+    fn transmit(&mut self, _timestamp: Instant) -> Option<Self::TxToken<'_>> {
+        if !self.flush_pending() {
+            return None;
+        }
+        Some(TxTok {
+            device: &mut *self.device,
+            pending: &mut *self.pending,
+            counters: &mut *self.counters,
+        })
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut caps = DeviceCapabilities::default();
+        caps.medium = Medium::Ethernet;
+        caps.max_transmission_unit = self.mtu + ETHERNET_HEADER_LEN;
+        caps
+    }
+}
+
+#[cfg(test)]
+mod frame_accounting_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod udp_delivery_prop;

@@ -1,0 +1,41 @@
+---- task_panic_ends_only_the_task stdout ----
+
+thread 'task_panic_ends_only_the_task' (42047225) panicked at quack-kernel/tests/fault_inject.rs:157:9:
+timed out (task-panic): Console output lacks `inject: task panic contained, executor still running`
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0004661E000 start failed: 00000001
+Error: Image at 000465E7000 start failed: Not Found
+Ftw: Init.. WorkSpaceRefresh failed: Status = Aborted
+Error: Image at 00046297000 start failed: Unsupported
+Error: Image at 0004626B000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HError: Image at 00045A9E000 start failed: Aborted
+BdsDxe: loading Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+ConvertPages: failed to find range 140000000 - 141A1EFFF
+BdsDxe: starting Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x3,0x0)
+quack-boot: starting
+quack-boot: exiting boot services
+platform: 4 PCI function(s), timer 62500000 Hz
+[5.640668] INFO virtio: virtio-net up (single queue pair)
+[5.641108] INFO app: 1 core(s) present, port 8443
+quack 0.1.0 booted, 5.641 s since reset
+executor: 1 core(s) running
+inject: armed task-panic (fault-inject build, not for production)
+*** PANIC on core 0 (task terminated): panicked at quack-kernel/src/inject.rs:235:42:
+injected task panic
+Assertion failed: Result == -1 (/checkout/src/llvm-project/libunwind/src/UnwindCursor.hpp: isReadableAddr: 3344)
+
+*** FATAL: synchronous (current EL, SP_ELx) on core 0
+    data abort, translation fault on write
+    ESR_EL1 = 0x0000000096000046
+    FAR_EL1 = 0x0000000000000000
+    ELR_EL1 = 0x000000006021c65c
+    halting core 0
+
+
+

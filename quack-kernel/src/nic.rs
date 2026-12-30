@@ -1,0 +1,415 @@
+//! ENA bring-up on the kernel: PCI function selection, the target [`Hal`], and the
+//! [`NetDevice`] adapter for the network stack.
+//!
+//! The selection logic and the adapter are plain Rust and tested on the host against the
+//! software ENA model. The target `Hal` (`target` module) is bare-metal only.
+use crate::pci::PciDevice;
+use quack_ena::{ENA_POLL_BUDGET, EnaCounters, EnaDevice, Hal, PciFunction, regs};
+use quack_net::{NetDevice, TxFull};
+use core::cell::UnsafeCell;
+
+/// First PCI function that is an ENA device (Requirement 4.1).
+#[must_use]
+pub fn find_ena(devices: &[PciDevice]) -> Option<&PciDevice> {
+    devices.iter().find(|d| regs::is_ena_device(d.vendor, d.device))
+}
+
+/// Describes `d` for the driver. BAR2 counts as present when it has a size.
+#[must_use]
+pub fn pci_function(d: &PciDevice) -> PciFunction {
+    PciFunction {
+        vendor_id: d.vendor,
+        device_id: d.device,
+        bus: d.bus,
+        device: d.dev,
+        function: d.func,
+        has_llq_bar: d.bars[usize::from(regs::BAR_LLQ)].size != 0,
+    }
+}
+
+/// An ENA queue pair presented as a [`NetDevice`] (Requirements 5.1, 5.3).
+#[derive(Debug)]
+pub struct EnaNic<H: Hal> {
+    dev: EnaDevice<H>,
+    queue: usize,
+}
+
+impl<H: Hal> EnaNic<H> {
+    /// Uses queue pair `queue` of `dev`.
+    ///
+    /// # Panics
+    /// If `queue >= dev.queue_pair_count()`.
+    #[must_use]
+    pub fn new(dev: EnaDevice<H>, queue: usize) -> Self {
+        assert!(queue < dev.queue_pair_count(), "ENA queue pair {queue} does not exist");
+        Self { dev, queue }
+    }
+
+    /// Packet counters summed over every queue pair, for the stats registry.
+    #[must_use]
+    pub fn counters(&self) -> EnaCounters {
+        self.dev.counters()
+    }
+
+    /// The underlying device.
+    #[must_use]
+    pub fn device(&self) -> &EnaDevice<H> {
+        &self.dev
+    }
+}
+
+impl<H: Hal> NetDevice for EnaNic<H> {
+    fn mac(&self) -> [u8; 6] {
+        self.dev.mac()
+    }
+
+    fn mtu(&self) -> usize {
+        usize::from(self.dev.mtu())
+    }
+
+    fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull> {
+        let mut qp = self.dev.queue_pair(self.queue);
+        if qp.try_send(frame).is_ok() {
+            return Ok(());
+        }
+        // Out of transmit buffers: reclaim finished ones and retry once.
+        qp.poll_tx_completions(ENA_POLL_BUDGET);
+        qp.try_send(frame).map_err(|_| TxFull)
+    }
+
+    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
+        let mut qp = self.dev.queue_pair(self.queue);
+        qp.poll_tx_completions(ENA_POLL_BUDGET);
+        qp.poll_rx(budget, sink)
+    }
+}
+
+/// An ENA device whose queue pairs are shared between cores, one pair per core.
+///
+/// Each core takes its own queue pair with [`SharedEna::queue`]. A queue pair owns its rings,
+/// buffer pool, and counters, and the admin queue is not used after bring-up, so cores that
+/// use different queue pairs touch disjoint state.
+#[derive(Debug)]
+pub struct SharedEna<H: Hal> {
+    dev: UnsafeCell<EnaDevice<H>>,
+    queues: usize,
+}
+// SAFETY: see the type documentation. `EnaQueueNic` is the only access after construction and
+// the `queue` contract gives each queue pair to at most one core.
+unsafe impl<H: Hal + Send> Sync for SharedEna<H> {}
+impl<H: Hal> SharedEna<H> {
+    /// Wraps an initialized device.
+    #[must_use]
+    pub fn new(dev: EnaDevice<H>) -> Self {
+        let queues = dev.queue_pair_count();
+        Self { dev: UnsafeCell::new(dev), queues }
+    }
+    /// Number of queue pairs.
+    #[must_use]
+    pub fn queue_count(&self) -> usize {
+        self.queues
+    }
+    /// MAC address of the device.
+    #[must_use]
+    pub fn mac(&self) -> [u8; 6] {
+        // SAFETY: the identity fields are written only during probe.
+        unsafe { (*self.dev.get()).mac() }
+    }
+    /// The [`NetDevice`] for queue pair `queue`.
+    ///
+    /// # Safety
+    /// Call at most once per `queue`, and only use the result on one core at a time.
+    ///
+    /// # Panics
+    /// If `queue >= queue_count()`.
+    #[must_use]
+    pub unsafe fn queue(&'static self, queue: usize) -> EnaQueueNic<H> {
+        assert!(queue < self.queues, "ENA queue pair {queue} does not exist");
+        EnaQueueNic { shared: self, queue }
+    }
+}
+/// One queue pair of a [`SharedEna`] as a [`NetDevice`].
+#[derive(Debug)]
+pub struct EnaQueueNic<H: Hal + 'static> {
+    shared: &'static SharedEna<H>,
+    queue: usize,
+}
+impl<H: Hal> EnaQueueNic<H> {
+    /// Counters of this queue pair.
+    #[must_use]
+    pub fn counters(&mut self) -> EnaCounters {
+        self.with_queue(|qp| qp.counters())
+    }
+    fn with_queue<R>(&mut self, f: impl FnOnce(&mut quack_ena::QueuePair<'_, H>) -> R) -> R {
+        // SAFETY: this core owns queue pair `self.queue` (contract of `SharedEna::queue`), and
+        // `queue_pair` only touches that pair's state.
+        let dev = unsafe { &mut *self.shared.dev.get() };
+        f(&mut dev.queue_pair(self.queue))
+    }
+}
+impl<H: Hal> NetDevice for EnaQueueNic<H> {
+    fn mac(&self) -> [u8; 6] {
+        self.shared.mac()
+    }
+    fn mtu(&self) -> usize {
+        // SAFETY: written only during probe.
+        usize::from(unsafe { (*self.shared.dev.get()).mtu() })
+    }
+    fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull> {
+        self.with_queue(|qp| {
+            if qp.try_send(frame).is_ok() {
+                return Ok(());
+            }
+            qp.poll_tx_completions(ENA_POLL_BUDGET);
+            qp.try_send(frame).map_err(|_| TxFull)
+        })
+    }
+    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
+        self.with_queue(|qp| {
+            qp.poll_tx_completions(ENA_POLL_BUDGET);
+            qp.poll_rx(budget, sink)
+        })
+    }
+}
+/// Bare-metal `Hal`, BAR mapping, and device bring-up.
+#[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
+pub mod target {
+    extern crate alloc;
+
+    use super::{EnaNic, find_ena, pci_function};
+    use crate::console::CONSOLE;
+    use crate::fault::halt;
+    use crate::mm::{HEAP, map_device, map_write_combine};
+    use crate::pci::PciDevice;
+    use crate::platform;
+    use core::alloc::Layout;
+    use core::arch::asm;
+    use core::fmt;
+    use core::time::Duration;
+    use quack_ena::{DmaBuf, EnaConfig, EnaDevice, Hal, Instant, regs};
+    use quack_mem::DmaAllocator;
+
+    /// Identity mapped MMIO window of one BAR.
+    #[derive(Clone, Copy, Debug, Default)]
+    struct Window {
+        base: u64,
+        len: u64,
+    }
+
+    /// [`Hal`] over mapped PCI BARs, the kernel DMA allocator, and the architectural timer.
+    #[derive(Clone, Copy, Debug)]
+    pub struct TargetHal {
+        bar0: Window,
+        bar2: Window,
+    }
+
+    fn fatal(args: fmt::Arguments<'_>) -> ! {
+        CONSOLE.write_fmt_fault(format_args!("*** FATAL: {args}\n"));
+        halt()
+    }
+
+    impl TargetHal {
+        fn window(&self, bar: u8, off: usize, n: usize) -> u64 {
+            let w = match bar {
+                regs::BAR_REGS => self.bar0,
+                regs::BAR_LLQ => self.bar2,
+                _ => fatal(format_args!("ENA access to unmapped BAR{bar}")),
+            };
+            let end = (off as u64).checked_add(n as u64);
+            if end.is_none_or(|e| e > w.len) {
+                fatal(format_args!("ENA MMIO BAR{bar}+{off:#x} outside {:#x} byte window", w.len));
+            }
+            w.base + off as u64
+        }
+    }
+
+    impl Hal for TargetHal {
+        fn mmio_read32(&self, bar: u8, off: usize) -> u32 {
+            let a = self.window(bar, off, 4);
+            // SAFETY: `window` checked the address lies in a mapped BAR; it is 4-aligned.
+            unsafe { core::ptr::read_volatile(a as *const u32) }
+        }
+
+        fn mmio_write32(&self, bar: u8, off: usize, v: u32) {
+            let a = self.window(bar, off, 4);
+            // SAFETY: as for `mmio_read32`.
+            unsafe { core::ptr::write_volatile(a as *mut u32, v) }
+        }
+
+        /// Wide stores in increasing order into the write-combining BAR2 mapping, then a
+        /// `dsb st` so the combined line is pushed out before the doorbell.
+        fn mmio_write_block(&self, bar: u8, off: usize, data: &[u8]) {
+            let base = self.window(bar, off, data.len().next_multiple_of(4));
+            let mut i = 0;
+            while i < data.len() {
+                let a = base + i as u64;
+                let rest = &data[i..];
+                if a % 8 == 0 && rest.len() >= 8 {
+                    let mut w = [0u8; 8];
+                    w.copy_from_slice(&rest[..8]);
+                    // SAFETY: inside the mapped BAR (checked above) and 8-aligned.
+                    unsafe { core::ptr::write_volatile(a as *mut u64, u64::from_le_bytes(w)) };
+                    i += 8;
+                } else {
+                    let mut w = [0u8; 4];
+                    let n = rest.len().min(4);
+                    w[..n].copy_from_slice(&rest[..n]);
+                    // SAFETY: inside the mapped BAR (zero padding stays within the rounded range)
+                    // and 4-aligned because `off` is a multiple of 4.
+                    unsafe { core::ptr::write_volatile(a as *mut u32, u32::from_le_bytes(w)) };
+                    i += 4;
+                }
+            }
+            // SAFETY: barrier only.
+            unsafe { asm!("dsb st", options(nostack, preserves_flags)) };
+        }
+
+        fn dma_alloc(&self, len: usize, align: usize) -> DmaBuf {
+            let Some(b) = DmaAllocator::new(&HEAP).alloc(len, align) else {
+                alloc::alloc::handle_alloc_error(Layout::from_size_align(len, align.max(1)).unwrap_or(Layout::new::<u8>()))
+            };
+            DmaBuf { virt: b.virt.as_ptr(), phys: b.phys, len: b.len }
+        }
+
+        fn now(&self) -> Instant {
+            Instant::from_nanos(platform::now_micros().saturating_mul(1000))
+        }
+
+        fn sleep(&self, d: Duration) {
+            let end = self.now().saturating_add(d);
+            while self.now() < end {
+                core::hint::spin_loop();
+            }
+        }
+
+        fn barrier_write(&self) {
+            // SAFETY: barrier only.
+            unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+        }
+    }
+
+    fn map_bar(d: &PciDevice, idx: u8) -> Window {
+        let bar = d.bars[usize::from(idx)];
+        if bar.size == 0 {
+            return Window::default();
+        }
+        if bar.base == 0 || bar.is_io {
+            fatal(format_args!("ENA BAR{idx} is unassigned or an I/O BAR"));
+        }
+        let r = if idx == regs::BAR_LLQ { map_write_combine(bar.base, bar.size) } else { map_device(bar.base, bar.size) };
+        if let Err(e) = r {
+            fatal(format_args!("cannot map ENA BAR{idx} {:#x}+{:#x}: {e:?}", bar.base, bar.size));
+        }
+        Window { base: bar.base, len: bar.size }
+    }
+
+    /// Finds the ENA function, enables it, maps BAR0 (device) and BAR2 (write-combining), and
+    /// initializes the driver. Halts with a console diagnostic when no ENA device exists
+    /// (Requirement 4.7) or initialization fails.
+    ///
+    /// Call after `platform::init` and `mm::init`.
+    #[must_use]
+    pub fn init_nic() -> EnaNic<TargetHal> {
+        EnaNic::new(init_device(EnaConfig::default().queue_pairs), 0)
+    }
+    /// Like [`init_nic`], but requests `queue_pairs` queue pairs (clamped by the device) and
+    /// returns the whole device so each core can take one (see [`super::SharedEna`]).
+    #[must_use]
+    pub fn init_device(queue_pairs: usize) -> EnaDevice<TargetHal> {
+        let Some(d) = find_ena(platform::pci_devices()) else {
+            fatal(format_args!(
+                "no ENA network device found (PCI vendor {:#06x}); {} PCI function(s) scanned",
+                regs::PCI_VENDOR_AMAZON,
+                platform::pci_devices().len()
+            ));
+        };
+        let d: PciDevice = *d;
+        if !platform::pci_enable(d.bus, d.dev, d.func) {
+            fatal(format_args!("no ECAM window covers PCI bus {}", d.bus));
+        }
+        let hal = TargetHal { bar0: map_bar(&d, regs::BAR_REGS), bar2: map_bar(&d, regs::BAR_LLQ) };
+        if hal.bar0.len == 0 {
+            fatal(format_args!("ENA function {:02x}:{:02x}.{} has no register BAR", d.bus, d.dev, d.func));
+        }
+        match EnaDevice::probe_with(hal, pci_function(&d), EnaConfig { queue_pairs, ..EnaConfig::default() }) {
+            Ok(dev) => dev,
+            Err(e) => fatal(format_args!("{e}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pci::Bar;
+    use quack_ena::mock::MockHal;
+
+    fn dev(vendor: u16, device: u16, bar2: u64) -> PciDevice {
+        let mut d = PciDevice { vendor, device, ..PciDevice::default() };
+        d.bars[2] = Bar { base: 0x1000, size: bar2, is_64bit: false, is_io: false };
+        d
+    }
+
+    #[test]
+    fn finds_first_ena_and_none_without_one() {
+        let list = [dev(0x8086, 0x1234, 0), dev(0x1d0f, 0xec20, 0x10000), dev(0x1d0f, 0x0ec2, 0)];
+        assert_eq!(find_ena(&list).map(|d| d.device), Some(0xec20));
+        assert!(find_ena(&list[..1]).is_none());
+        assert!(find_ena(&[]).is_none());
+    }
+
+    #[test]
+    fn llq_bar_follows_bar2_size() {
+        assert!(pci_function(&dev(0x1d0f, 0xec20, 0x10000)).has_llq_bar);
+        assert!(!pci_function(&dev(0x1d0f, 0xec20, 0)).has_llq_bar);
+    }
+
+    #[test]
+    fn adapter_sends_and_receives_over_the_ena_model() {
+        let hal = MockHal::new();
+        let d = EnaDevice::probe(hal.clone(), pci_function(&dev(0x1d0f, 0xec20, 0x10000))).expect("probe");
+        let mut nic = EnaNic::new(d, 0);
+        assert_eq!(nic.mac(), hal.config().mac);
+        assert_eq!(nic.mtu(), 9001);
+        let frame = [0xabu8; 60];
+        nic.try_send(&frame).expect("send");
+        assert_eq!(hal.take_wire_frames().iter().filter(|(_, f)| f == &frame).count(), 1);
+        assert!(hal.inject_rx_frame(0, &frame, false));
+        let mut got = std::vec::Vec::new();
+        assert_eq!(nic.poll_rx(8, &mut |f| got.push(f.to_vec())), 1);
+        assert_eq!(got, [frame.to_vec()]);
+        assert_eq!(nic.counters().rx_frames, 1);
+    }
+
+    #[test]
+    fn full_transmit_ring_reports_tx_full_then_recovers() {
+        let hal = MockHal::new();
+        hal.set_auto_tx_completion(false);
+        let d = EnaDevice::probe(hal.clone(), pci_function(&dev(0x1d0f, 0xec20, 0x10000))).expect("probe");
+        let mut nic = EnaNic::new(d, 0);
+        let frame = [1u8; 60];
+        let mut sent = 0;
+        while nic.try_send(&frame).is_ok() {
+            sent += 1;
+            assert!(sent < 100_000, "never filled");
+        }
+        assert!(sent > 0);
+        assert_eq!(hal.release_tx_completions(1), 1);
+        assert!(nic.try_send(&frame).is_ok(), "completion reclaimed a buffer");
+    }
+
+    #[test]
+    fn shared_queue_adapter_sends_and_counts() {
+        let hal = MockHal::new();
+        let d = EnaDevice::probe(hal.clone(), pci_function(&dev(0x1d0f, 0xec20, 0x10000))).expect("probe");
+        let shared: &'static SharedEna<MockHal> = std::boxed::Box::leak(std::boxed::Box::new(SharedEna::new(d)));
+        assert!(shared.queue_count() >= 1);
+        // SAFETY: queue 0 is taken once.
+        let mut nic = unsafe { shared.queue(0) };
+        let frame = [0xcdu8; 60];
+        nic.try_send(&frame).expect("send");
+        assert_eq!(hal.take_wire_frames().iter().filter(|(_, f)| f == &frame).count(), 1);
+        nic.poll_rx(8, &mut |_| {});
+        assert_eq!(nic.counters().tx_frames, 1);
+    }
+}
