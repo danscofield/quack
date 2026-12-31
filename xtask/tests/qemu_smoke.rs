@@ -2,7 +2,10 @@
 //! line, the DHCP lease, an HTTP/3 request through a host `quiche-client`, and shutdown
 //! through `system_powerdown`.
 //!
-//! Requirements 1.1, 1.4, 1.6, 7.1, 7.4, 7.5, 8.1, 11.4.
+//! Also sends `curl --http1.1` and `curl --http2` requests over the forwarded TCP port and checks
+//! status 200 and the `Alt-Svc` header (skipped when `curl` is missing or lacks HTTP/2).
+//!
+//! Requirements 1.1, 1.4, 1.6, 7.1, 7.4, 7.5, 8.1, 9.3, 11.4.
 //!
 //! Run with `cargo test -p xtask --test qemu_smoke -- --nocapture`. The test skips with a
 //! message when `qemu-system-aarch64`, the edk2 firmware, or (on non-aarch64-Linux hosts)
@@ -171,6 +174,59 @@ fn http3_get(client: &Path) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
+/// Parsed `curl -i` response: protocol version, status code, and the `Alt-Svc` header value.
+#[derive(Debug, PartialEq, Eq)]
+struct Reply {
+    version: String,
+    status: u16,
+    alt_svc: Option<String>,
+}
+/// Parses the head of `curl -i` output (`HTTP/2 200`, `HTTP/1.1 200 OK`, then headers).
+fn parse_reply(text: &str) -> Option<Reply> {
+    let mut lines = text.lines();
+    let mut first = lines.next()?.split_whitespace();
+    let version = first.next()?.strip_prefix("HTTP/")?.to_owned();
+    let status = first.next()?.parse().ok()?;
+    let alt_svc = lines
+        .take_while(|l| !l.trim().is_empty())
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("alt-svc")))
+        .map(|(_, v)| v.trim().to_owned());
+    Some(Reply { version, status, alt_svc })
+}
+fn curl_supports_http2() -> bool {
+    Command::new("curl")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("HTTP2"))
+}
+/// Requests `/site/` over TCP with the given curl version flag; the dev certificate is self-signed.
+fn tcp_get(flag: &str) -> Result<Reply, String> {
+    let out = Command::new("curl")
+        .args(["-sk", "-i", "--max-time", "20", flag, &format!("https://127.0.0.1:{PORT}/site/")])
+        .output()
+        .map_err(|e| format!("cannot run curl: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    parse_reply(&text).ok_or_else(|| format!("curl {flag} gave no HTTP response (status {}):\n{text}", out.status))
+}
+/// Requirement 9.3: one HTTP/1.1 and one HTTP/2 request, each with status 200 and the Alt-Svc value
+/// for the smoke config (`h3` on the QUIC port, default max-age).
+fn check_tcp() {
+    let alt = format!("h3=\":{PORT}\"; ma=86400");
+    for (flag, version) in [("--http1.1", "1.1"), ("--http2", "2")] {
+        let r = tcp_get(flag).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.version, version, "{flag}: {r:?}");
+        assert_eq!(r.status, 200, "{flag}: {r:?}");
+        assert_eq!(r.alt_svc.as_deref(), Some(alt.as_str()), "{flag}: {r:?}");
+    }
+}
+#[test]
+fn parses_curl_reply_head() {
+    let r = parse_reply("HTTP/2 200 \r\nalt-svc: h3=\":8443\"; ma=86400\r\n\r\nbody").unwrap();
+    assert_eq!(r, Reply { version: "2".into(), status: 200, alt_svc: Some("h3=\":8443\"; ma=86400".into()) });
+    let r = parse_reply("HTTP/1.1 404 Not Found\r\nServer: x\r\n\r\nAlt-Svc: no").unwrap();
+    assert_eq!((r.status, r.alt_svc), (404, None));
+    assert!(parse_reply("").is_none());
+}
 #[test]
 fn boots_serves_http3_and_powers_off() {
     if on_path("qemu-system-aarch64").is_none() {
@@ -204,6 +260,13 @@ fn boots_serves_http3_and_powers_off() {
         let lease = g.expect("dhcp: lease ", BOOT_TIMEOUT);
         assert!(lease.contains("10.0.2."), "lease: {lease}");
         g.expect("listening on udp/", BOOT_TIMEOUT);
+        // Requirement 9.3: the image enables `[tcp]`.
+        g.expect("listening on tcp/", BOOT_TIMEOUT);
+        if on_path("curl").is_some() && curl_supports_http2() {
+            check_tcp();
+        } else {
+            eprintln!("NOTE qemu_smoke: curl with HTTP/2 not found; skipping the TCP requests");
+        }
         // Requirements 8.1, 11.4: handshake and static content over HTTP/3.
         if let Some(c) = &client {
             let body = http3_get(c);

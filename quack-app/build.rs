@@ -48,11 +48,24 @@ fn main() {
 }
 
 fn render_config(path: &Path) -> String {
-    let (port, max_conn, idle, retry, lps) = if path.is_file() {
+    let (port, max_conn, idle, retry, lps, tcp) = if path.is_file() {
         let c = quack_config::BuildConfig::load(path).unwrap_or_else(|e| panic!("{e}"));
-        (c.server.port, u64::from(c.server.max_connections), c.server.idle_timeout.as_secs(), c.server.retry, c.log_lines_per_second)
+        (c.server.port, u64::from(c.server.max_connections), c.server.idle_timeout.as_secs(), c.server.retry, c.log_lines_per_second, c.tcp)
     } else {
-        (443, 10_000, 30, true, 200)
+        // Same defaults as `quack_config` uses for an absent `[tcp]` table and `server` values.
+        let tcp = quack_config::TcpConfig {
+            enabled: false,
+            port: 443,
+            max_connections: 1024,
+            backlog: 16,
+            rx_buffer_bytes: 65536,
+            tx_buffer_bytes: 65536,
+            handshake_timeout: std::time::Duration::from_secs(10),
+            idle_timeout: std::time::Duration::from_secs(30),
+            alt_svc: true,
+            alt_svc_max_age_secs: 86400,
+        };
+        (443, 10_000, 30, true, 200, tcp)
     };
     let mut s = String::new();
     let _ = writeln!(s, "pub const PORT: u16 = {port};");
@@ -60,5 +73,15 @@ fn render_config(path: &Path) -> String {
     let _ = writeln!(s, "pub const IDLE_TIMEOUT_SECS: u64 = {idle};");
     let _ = writeln!(s, "pub const RETRY: bool = {retry};");
     let _ = writeln!(s, "pub const LOG_LINES_PER_SECOND: u32 = {lps};");
+    let _ = writeln!(s, "pub const TCP_ENABLED: bool = {};", tcp.enabled);
+    let _ = writeln!(s, "pub const TCP_PORT: u16 = {};", tcp.port);
+    let _ = writeln!(s, "pub const TCP_MAX_CONNECTIONS: usize = {};", tcp.max_connections);
+    let _ = writeln!(s, "pub const TCP_BACKLOG: usize = {};", tcp.backlog);
+    let _ = writeln!(s, "pub const TCP_RX_BUFFER_BYTES: usize = {};", tcp.rx_buffer_bytes);
+    let _ = writeln!(s, "pub const TCP_TX_BUFFER_BYTES: usize = {};", tcp.tx_buffer_bytes);
+    let _ = writeln!(s, "pub const TCP_HANDSHAKE_TIMEOUT_SECS: u64 = {};", tcp.handshake_timeout.as_secs());
+    let _ = writeln!(s, "pub const TCP_IDLE_TIMEOUT_SECS: u64 = {};", tcp.idle_timeout.as_secs());
+    let _ = writeln!(s, "pub const ALT_SVC: bool = {};", tcp.alt_svc);
+    let _ = writeln!(s, "pub const ALT_SVC_MAX_AGE_SECS: u32 = {};", tcp.alt_svc_max_age_secs);
     s
 }

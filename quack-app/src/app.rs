@@ -13,6 +13,7 @@ use core::time::Duration;
 use quack_boot::BootInfo;
 use quack_counters::StatsRegistry;
 use quack_http3::{QuicConfig, QuicServer, TlsCredentials};
+use quack_https::{AltSvc, TcpServer, TcpServerConfig};
 use quack_kernel::console::CONSOLE;
 use quack_kernel::fault::halt;
 use quack_kernel::percpu::MAX_CORES;
@@ -20,11 +21,13 @@ use quack_kernel::platform;
 use quack_kernel::rng::KernelRng;
 use quack_kernel::runtime::{self, Hooks, RootFuture};
 use quack_log::{ConsoleSink, Level, LogClock, Logger};
-use quack_net::UdpSocket;
+use quack_net::{TcpBuffers, TcpListener, UdpSocket};
 use quack_service::{Clock, ModuleContext, assemble};
 
 /// Maximum concurrent bidirectional HTTP/3 streams per connection.
 const MAX_STREAMS_BIDI: u64 = 100;
+/// Largest accepted HTTP/1.1 and HTTP/2 request header block.
+const TCP_MAX_HEADER_BYTES: usize = 16 * 1024;
 
 struct UartSink;
 impl ConsoleSink for UartSink {
@@ -246,7 +249,64 @@ async fn serve(core: usize) {
         }
     };
     g.log.info("quic", format_args!("core {core}: listening on udp/{}", config::PORT));
-    let err = server.run(sock, router).await;
-    g.log.error("quic", format_args!("core {core}: server stopped: {err}"));
+    let tcp = if config::TCP_ENABLED { start_tcp(core, &stack, credentials.as_ref(), router.clone()) } else { None };
+    let quic = async {
+        let err = server.run(sock, router).await;
+        g.log.error("quic", format_args!("core {core}: server stopped: {err}"));
+    };
+    match tcp {
+        Some(tcp) => {
+            tokio::join!(quic, tcp);
+        }
+        None => quic.await,
+    }
     idle_forever().await;
+}
+
+/// Binds the TCP listener and builds the `TcpServer`, registering its drain handle.
+///
+/// Returns the future that runs it, or `None` after logging why this core serves QUIC only.
+fn start_tcp(
+    core: usize,
+    stack: &quack_net::SharedStack<CoreNic>,
+    credentials: Option<&TlsCredentials>,
+    router: axum::Router,
+) -> Option<impl core::future::Future<Output = ()>> {
+    let g = global();
+    let Some(credentials) = credentials else {
+        g.log.error("tcp", format_args!("core {core}: no TLS credentials, serving QUIC only"));
+        return None;
+    };
+    let cfg = TcpServerConfig {
+        port: config::TCP_PORT,
+        max_connections: (config::TCP_MAX_CONNECTIONS / g.devices.len().max(1)).max(1),
+        backlog: config::TCP_BACKLOG,
+        buffers: TcpBuffers { rx: config::TCP_RX_BUFFER_BYTES, tx: config::TCP_TX_BUFFER_BYTES },
+        handshake_timeout: Duration::from_secs(config::TCP_HANDSHAKE_TIMEOUT_SECS),
+        idle_timeout: Duration::from_secs(config::TCP_IDLE_TIMEOUT_SECS),
+        max_concurrent_streams: u32::try_from(MAX_STREAMS_BIDI).unwrap_or(u32::MAX),
+        max_header_bytes: TCP_MAX_HEADER_BYTES,
+        alt_svc: config::ALT_SVC.then_some(AltSvc { quic_port: config::PORT, max_age_secs: config::ALT_SVC_MAX_AGE_SECS }),
+    };
+    let buffers = cfg.buffers;
+    let server = match TcpServer::new(cfg, credentials, &g.stats, g.log) {
+        Ok(s) => s,
+        Err(e) => {
+            g.log.error("tcp", format_args!("core {core}: server not started, serving QUIC only: {e}"));
+            return None;
+        }
+    };
+    let listener = match TcpListener::bind(stack, config::TCP_PORT, config::TCP_BACKLOG, buffers) {
+        Ok(l) => l,
+        Err(e) => {
+            g.log.error("tcp", format_args!("core {core}: cannot bind TCP port {}, serving QUIC only: {e:?}", config::TCP_PORT));
+            return None;
+        }
+    };
+    poller::set_drain(core, server.drain_handle());
+    g.log.info("tcp", format_args!("core {core}: listening on tcp/{}", config::TCP_PORT));
+    Some(async move {
+        let end = server.run(listener, router).await;
+        g.log.info("tcp", format_args!("core {core}: server stopped: {end:?}"));
+    })
 }

@@ -103,6 +103,29 @@ fn cargo(ws: &Path, flags: &str, epoch: u64, generated: &Path, extra_env: &[(&st
     c
 }
 
+/// Estimated per-connection TLS and HTTP buffer cost beyond the smoltcp buffers (design.md).
+pub const TCP_CONN_OVERHEAD_BYTES: u64 = 48 * 1024;
+/// Core count assumed for the budget when `--cores` is not given. The build does not know the
+/// target instance's core count (the kernel discovers it at boot), so this matches the design's
+/// 2-core example.
+pub const DEFAULT_BUDGET_CORES: u64 = 2;
+/// TCP memory budget in bytes: `(rx + tx + 48 KiB) * (max_connections + backlog * cores)`
+/// (Requirement 6.4).
+#[must_use]
+pub fn tcp_memory_budget(tcp: &quack_config::TcpConfig, cores: u64) -> u64 {
+    let per_conn = u64::from(tcp.rx_buffer_bytes) + u64::from(tcp.tx_buffer_bytes) + TCP_CONN_OVERHEAD_BYTES;
+    per_conn * (u64::from(tcp.max_connections) + u64::from(tcp.backlog) * cores)
+}
+/// One-line report of the TCP memory budget, or `None` when TCP is disabled.
+#[must_use]
+pub fn tcp_budget_line(tcp: &quack_config::TcpConfig, cores: u64) -> Option<String> {
+    tcp.enabled.then(|| {
+        let b = tcp_memory_budget(tcp, cores);
+        #[allow(clippy::cast_precision_loss)]
+        let mib = b as f64 / (1024.0 * 1024.0);
+        format!("tcp memory budget: {b} bytes ({mib:.1} MiB) assuming {cores} cores\n")
+    })
+}
 /// Loads and validates the configuration, naming the offending value on failure.
 ///
 /// # Errors
@@ -116,7 +139,7 @@ pub fn load_config(path: &Path) -> Result<BuildConfig, String> {
 /// # Errors
 /// Returns a message on invalid configuration or any build step failure.
 pub fn build(args: Vec<String>) -> Result<PathBuf, String> {
-    let opts = Opts::parse(args, &["config", "out"])?;
+    let opts = Opts::parse(args, &["config", "out", "cores"])?;
     let ws = workspace_root();
     let cfg_path = PathBuf::from(opts.get("config").unwrap_or("quack.toml"));
     let cfg = load_config(&cfg_path)?;
@@ -170,6 +193,12 @@ pub fn build(args: Vec<String>) -> Result<PathBuf, String> {
     let size = std::fs::metadata(&out).map_err(|e| e.to_string())?.len();
     let report = package::size_report(&entries, size).map_err(|e| e.to_string())?;
     print!("{}", report.render());
+    let cores: u64 = opts.get("cores").map_or(Ok(DEFAULT_BUDGET_CORES), |v| {
+        v.parse().ok().filter(|c| *c > 0).ok_or_else(|| format!("invalid value for --cores: `{v}`"))
+    })?;
+    if let Some(line) = tcp_budget_line(&cfg.tcp, cores) {
+        print!("{line}");
+    }
     Ok(out)
 }
 
@@ -187,6 +216,21 @@ mod tests {
         assert!(f.ends_with("-C link-arg=-T/w/quack-kernel/linker.ld"));
     }
 
+    #[test]
+    fn tcp_budget_formula() {
+        let mut t = BuildConfig::parse(
+            "[server]\nport=1\nmax_connections=1\nidle_timeout_secs=1\n[tls]\ndev_self_signed=true\n\
+             [content]\ndir=\"s\"\n[log]\nlines_per_second=1\n[[module]]\nname=\"a\"\ncrate=\"a\"\nmount=\"/\"\n",
+        )
+        .unwrap()
+        .tcp;
+        assert!(tcp_budget_line(&t, 2).is_none());
+        t.enabled = true;
+        // Defaults: (64 + 64 + 48) KiB * (1024 + 16 * 2) = 176 KiB * 1056.
+        assert_eq!(tcp_memory_budget(&t, 2), 176 * 1024 * 1056);
+        assert!(tcp_budget_line(&t, 2).unwrap().contains("181.5 MiB"));
+        assert_eq!(tcp_memory_budget(&t, 4), 176 * 1024 * 1088);
+    }
     #[test]
     fn feature_args_pass_through() {
         assert!(feature_args(None).is_empty());

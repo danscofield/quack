@@ -6,6 +6,8 @@ max_connections = 64
 idle_timeout_secs = 30
 retry = true
 
+[tcp]
+enabled = true
 [tls]
 dev_self_signed = true
 

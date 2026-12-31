@@ -19,6 +19,8 @@ FORBIDDEN=(
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# Reads `cargo tree -e features -i tokio` output on stdin; succeeds if `net` is enabled.
+tokio_net_enabled() { grep -q -E '^tokio feature "net"'; }
 check_tree() {
   local pkg feat out
   for spec in "quack-kernel:" "quack-app:" "quack-app:--features qemu"; do
@@ -36,6 +38,16 @@ check_tree() {
       fail "filesystem/block-like crate in dependency graph of $pkg ${feat}"
     fi
     echo "ok: $pkg ${feat} has no filesystem or block-device crates"
+  done
+  # The image has no OS sockets: tokio's `net` feature (mio, libc sockets) must stay off.
+  for feat in "" "--features qemu"; do
+    # shellcheck disable=SC2086
+    features=$(cargo tree -p quack-app --target "$KERNEL_TARGET" -e normal,build,features \
+               -i tokio --prefix none $feat 2>&1) || fail "cargo tree failed for tokio features: $features"
+    if tokio_net_enabled <<<"$features"; then
+      fail "tokio 'net' feature is enabled in the dependency graph of quack-app ${feat}"
+    fi
+    echo "ok: quack-app ${feat} does not enable tokio 'net'"
   done
   # The UEFI stub is part of the image too; it must not use filesystem protocols
   # through extra crates (the uefi crate is allowed, uefi's fs feature is not).

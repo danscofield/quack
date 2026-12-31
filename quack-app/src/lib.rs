@@ -19,6 +19,7 @@ extern crate alloc;
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
 extern crate std;
 
+pub mod drain;
 pub mod stats;
 
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]

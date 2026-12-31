@@ -1,0 +1,629 @@
+{
+  "pbtResults": {
+    "1.2 Write property test for TCP configuration": {
+      "status": "passed",
+      "lastRunTimestamp": 1798688031593
+    },
+    "2.5 Write property test for TCP byte stream integrity": {
+      "status": "passed",
+      "lastRunTimestamp": 1798688425380
+    },
+    "2.6 Write property test for bounded buffers": {
+      "status": "passed",
+      "lastRunTimestamp": 1798688464233
+    },
+    "2.7 Extend the frame accounting property test": {
+      "status": "passed",
+      "lastRunTimestamp": 1798688513880
+    },
+    "2.8 Write property test for the backlog": {
+      "status": "passed",
+      "lastRunTimestamp": 1798688546531
+    },
+    "4.3 Write property test for ALPN selection": {
+      "status": "passed",
+      "lastRunTimestamp": 1798688929623
+    },
+    "4.5 Write property test for the Alt-Svc rule": {
+      "status": "passed",
+      "lastRunTimestamp": 1798689007535
+    },
+    "4.8 Write property test for the connection limit": {
+      "status": "passed",
+      "lastRunTimestamp": 1798689786922
+    }
+  },
+  "executionHistory": {
+    "1.1 Add `TcpConfig` to `quack-config`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954778
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687959992
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687994741
+      }
+    ],
+    "1.2 Write property test for TCP configuration": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954843
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687998510
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688038045
+      }
+    ],
+    "1.3 Emit the TCP constants from `quack-app/build.rs`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954871
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688041434
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688060559
+      }
+    ],
+    "2.1 Seed the stack": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954898
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688063513
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688117071
+      }
+    ],
+    "2.2 Add `TcpListener` and `TcpStream`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954922
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688120634
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688297180
+      }
+    ],
+    "2.3 Verify TCP checksums and count drops": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954948
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688300014
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688338103
+      }
+    ],
+    "2.4 Add a two-stack test link": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954973
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688341429
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688392691
+      }
+    ],
+    "2.5 Write property test for TCP byte stream integrity": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687954997
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688395639
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688432469
+      }
+    ],
+    "2.6 Write property test for bounded buffers": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955024
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688435357
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688478108
+      }
+    ],
+    "2.7 Extend the frame accounting property test": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955050
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688481177
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688520168
+      }
+    ],
+    "2.8 Write property test for the backlog": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955074
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688523360
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688552377
+      }
+    ],
+    "2.9 Example tests for the stack": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955098
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688555443
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688599692
+      }
+    ],
+    "3. Checkpoint: `quack-net` host tests": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955120
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688602807
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688683403
+      }
+    ],
+    "4.1 Create the crate": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955146
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688686904
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688790833
+      }
+    ],
+    "4.2 TLS acceptor and ALPN": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955172
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688795652
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688899813
+      }
+    ],
+    "4.3 Write property test for ALPN selection": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955196
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688902650
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688937842
+      }
+    ],
+    "4.4 `AltSvcLayer`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955216
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688940946
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688981853
+      }
+    ],
+    "4.5 Write property test for the Alt-Svc rule": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955239
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688985351
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689013154
+      }
+    ],
+    "4.6 Connection task": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955263
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689018456
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689695687
+      }
+    ],
+    "4.7 Accept loop and connection limit": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955290
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689699732
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689753968
+      }
+    ],
+    "4.8 Write property test for the connection limit": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955320
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689757073
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689801297
+      }
+    ],
+    "4.9 `quack-net` adapter and full-stack test": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955347
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689805751
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689892177
+      }
+    ],
+    "5. Checkpoint: `quack-https` host tests": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955373
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689894968
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689936394
+      }
+    ],
+    "6.1 Poller changes in `quack-app`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955400
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689940127
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689999906
+      }
+    ],
+    "6.2 Start the TCP_Server in `serve`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955427
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690004492
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690109967
+      }
+    ],
+    "6.3 Memory budget in the size report": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955457
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690113413
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690143500
+      }
+    ],
+    "7.1 QEMU forwarding and smoke test": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955483
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690147226
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690281156
+      }
+    ],
+    "7.2 `graviton-validate.sh` TCP checks": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955514
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690284547
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690317211
+      }
+    ],
+    "7.3 CI dependency check": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955549
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690321380
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690345823
+      }
+    ],
+    "8.1 Update the `quack-unikernel` requirements": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955582
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690349091
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690358179
+      }
+    ],
+    "8.2 Update `README.md`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955610
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690361050
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690399941
+      }
+    ],
+    "9. Final checkpoint": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798687955640
+      },
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690415958
+      },
+      {
+        "executionId": "c73425aa-8dbf-4ebf-8fe2-5b060d5ab35e",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798691414583
+      },
+      {
+        "executionId": "de801dda-1e3c-410a-8f03-3c425b2e1090",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798693375202
+      }
+    ],
+    "1. TCP configuration": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688060594
+      }
+    ],
+    "2. TCP in `quack-net`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798688599741
+      }
+    ],
+    "4. The TCP_Server in `quack-https`": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798689892226
+      }
+    ],
+    "6. App integration": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690143546
+      }
+    ],
+    "7. QEMU, hardware validation, and CI": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690345894
+      }
+    ],
+    "8. Documentation": [
+      {
+        "executionId": "c8e98b5f-14c0-4896-a184-066f91de2fdf",
+        "chatSessionId": "sess_d99b6d82-a8ce-4cb8-bf37-5827d0dcc9fb",
+        "timestamp": 1798690399981
+      }
+    ]
+  }
+}

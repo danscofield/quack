@@ -19,7 +19,10 @@ const PEER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 9);
 const MTU: usize = 1500;
 
 fn stack() -> NetStack<MemDevice> {
-    let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+    stack_seeded(0)
+}
+fn stack_seeded(seed: u64) -> NetStack<MemDevice> {
+    let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0), seed);
     s.set_static_ipv4(Ipv4Cidr::new(IP, 24), Some(Ipv4Addr::new(10, 0, 0, 1)));
     s
 }
@@ -66,6 +69,29 @@ fn udp_frame(dport: u16, payload: &[u8]) -> Vec<u8> {
             |p| p.copy_from_slice(payload),
             &ChecksumCapabilities::default(),
         );
+    })
+}
+
+fn tcp_syn_frame(dport: u16) -> Vec<u8> {
+    let ip = Ipv4Repr {
+        src_addr: PEER,
+        dst_addr: IP,
+        next_header: IpProtocol::Tcp,
+        payload_len: 20,
+        hop_limit: 64,
+    };
+    ip_frame(MAC, ip, 20, |b| {
+        let mut p = smoltcp::wire::TcpPacket::new_unchecked(b);
+        p.set_src_port(4000);
+        p.set_dst_port(dport);
+        p.set_seq_number(smoltcp::wire::TcpSeqNumber(1));
+        p.set_ack_number(smoltcp::wire::TcpSeqNumber(0));
+        p.set_header_len(20);
+        p.clear_flags();
+        p.set_syn(true);
+        p.set_window_len(1000);
+        p.set_urgent_at(0);
+        p.fill_checksum(&IpAddress::Ipv4(PEER), &IpAddress::Ipv4(IP));
     })
 }
 
@@ -155,9 +181,13 @@ fn injected_arp_reply_resolves_the_neighbor() {
     // first stack's queue, and this one only gets the forwarded copy.
     let mut s = stack();
     let h = s.udp_bind(4433).unwrap();
-    s.udp_send_to(h, b"out", SocketAddrV4::new(PEER, 4000)).unwrap();
+    s.udp_send_to(h, b"out", SocketAddrV4::new(PEER, 4000))
+        .unwrap();
     run(&mut s, 0);
-    assert!(!sent_ipv4(&mut s), "no neighbor yet, so only an ARP request goes out");
+    assert!(
+        !sent_ipv4(&mut s),
+        "no neighbor yet, so only an ARP request goes out"
+    );
     assert!(s.inject_arp(&arp_reply()));
     run(&mut s, 1);
     assert!(sent_ipv4(&mut s));
@@ -267,6 +297,22 @@ fn udp_send_reaches_the_device() {
 }
 
 #[test]
+fn bad_tcp_checksum_is_counted_in_rx_dropped_tcp() {
+    let mut s = stack();
+    let good = tcp_syn_frame(443);
+    let mut bad = good.clone();
+    let last = bad.len() - 1;
+    bad[last] ^= 0xff;
+    s.device_mut().inject(good);
+    s.device_mut().inject(bad);
+    run(&mut s, 0);
+    let c = s.counters();
+    assert_eq!(c.rx_dropped_tcp, 1, "{c:?}");
+    assert_eq!(c.rx_dropped_net, 0);
+    assert_eq!(c.rx_accepted, 1);
+    assert_eq!(c.rx_frames, c.rx_accepted + c.rx_filtered + c.rx_dropped());
+}
+#[test]
 fn bad_checksums_malformed_oversize_and_fragments_are_counted_as_dropped() {
     let mut s = stack();
     let mut bad_ip = udp_frame(4433, b"x");
@@ -314,7 +360,7 @@ fn bad_checksums_malformed_oversize_and_fragments_are_counted_as_dropped() {
 fn dhcp_failures_are_logged_with_exponential_backoff() {
     let lines: Rc<RefCell<Vec<String>>> = Rc::default();
     let sink = Rc::clone(&lines);
-    let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+    let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0), 0);
     s.set_log(move |m| sink.borrow_mut().push(m.to_string()));
     // Nothing answers. Failures are due at 1 s, 3 s, 7 s, 15 s.
     for ms in [0, 500, 1000, 2999, 3000, 7000, 15_000] {
@@ -483,7 +529,7 @@ mod dhcp {
     fn acquire() -> (NetStack<MemDevice>, Rc<RefCell<Vec<String>>>) {
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         let sink = Rc::clone(&log);
-        let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+        let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0), 0);
         s.set_log(move |m| sink.borrow_mut().push(m.to_string()));
 
         run(&mut s, 0);
@@ -678,4 +724,164 @@ mod icmp_echo_property {
             prop_assert_eq!(replies, vec![(ident, seq_no, data)]);
         }
     }
+}
+
+/// The initial sequence number in the SYN-ACK a stack with `seed` sends for a fixed SYN.
+fn syn_ack_seq(seed: u64) -> i32 {
+    use smoltcp::socket::tcp;
+    use smoltcp::wire::{TcpControl, TcpPacket, TcpRepr, TcpSeqNumber};
+    let mut s = stack_seeded(seed);
+    let mut sock = tcp::Socket::new(
+        tcp::SocketBuffer::new(vec![0; 1024]),
+        tcp::SocketBuffer::new(vec![0; 1024]),
+    );
+    sock.listen(443).unwrap();
+    s.sockets.add(sock);
+    let syn = TcpRepr {
+        src_port: 5000,
+        dst_port: 443,
+        control: TcpControl::Syn,
+        seq_number: TcpSeqNumber(1),
+        ack_number: None,
+        window_len: 1024,
+        window_scale: None,
+        max_seg_size: Some(1460),
+        sack_permitted: false,
+        sack_ranges: [None; 3],
+        timestamp: None,
+        payload: &[],
+    };
+    let ip = Ipv4Repr {
+        src_addr: PEER,
+        dst_addr: IP,
+        next_header: IpProtocol::Tcp,
+        payload_len: syn.buffer_len(),
+        hop_limit: 64,
+    };
+    let frame = ip_frame(MAC, ip, syn.buffer_len(), |b| {
+        syn.emit(
+            &mut TcpPacket::new_unchecked(b),
+            &IpAddress::Ipv4(PEER),
+            &IpAddress::Ipv4(IP),
+            &ChecksumCapabilities::default(),
+        );
+    });
+    s.device_mut().inject(arp_request());
+    s.device_mut().inject(frame);
+    run(&mut s, 0);
+    s.device_mut()
+        .take_tx()
+        .iter()
+        .find_map(|f| {
+            let eth = EthernetFrame::new_checked(&f[..]).ok()?;
+            let ip = Ipv4Packet::new_checked(eth.payload()).ok()?;
+            if ip.next_header() != IpProtocol::Tcp {
+                return None;
+            }
+            let tcp = TcpPacket::new_checked(ip.payload()).ok()?;
+            (tcp.syn() && tcp.ack()).then(|| tcp.seq_number().0)
+        })
+        .expect("syn-ack")
+}
+
+#[test]
+fn different_seeds_give_different_initial_sequence_numbers() {
+    assert_ne!(syn_ack_seq(1), syn_ack_seq(2));
+    assert_eq!(syn_ack_seq(1), syn_ack_seq(1));
+}
+
+/// The TCP segments in the frames the stack sent.
+fn sent_tcp(s: &mut NetStack<MemDevice>) -> Vec<(bool, bool, bool, Option<u16>)> {
+    use smoltcp::wire::{TcpPacket, TcpRepr};
+    s.device_mut()
+        .take_tx()
+        .iter()
+        .filter_map(|f| {
+            let eth = EthernetFrame::new_checked(&f[..]).ok()?;
+            let ip = Ipv4Packet::new_checked(eth.payload()).ok()?;
+            if ip.next_header() != IpProtocol::Tcp {
+                return None;
+            }
+            let tcp = TcpPacket::new_checked(ip.payload()).ok()?;
+            let repr = TcpRepr::parse(
+                &tcp,
+                &IpAddress::Ipv4(IP),
+                &IpAddress::Ipv4(PEER),
+                &ChecksumCapabilities::default(),
+            )
+            .ok()?;
+            Some((tcp.syn(), tcp.ack(), tcp.rst(), repr.max_seg_size))
+        })
+        .collect()
+}
+
+#[test]
+fn syn_to_a_port_without_a_listener_gets_a_reset() {
+    let mut s = stack();
+    s.device_mut().inject(arp_request());
+    s.device_mut().inject(tcp_syn_frame(9999));
+    run(&mut s, 0);
+    let segs = sent_tcp(&mut s);
+    assert!(
+        segs.iter().any(|&(syn, _, rst, _)| rst && !syn),
+        "expected a reset, got {segs:?}"
+    );
+}
+
+#[test]
+fn syn_ack_mss_is_the_mtu_minus_40() {
+    use smoltcp::socket::tcp;
+    for mtu in [MTU, 1280] {
+        let mut s = NetStack::new(MemDevice::new(MAC, mtu), Instant::from_millis(0), 0);
+        s.set_static_ipv4(Ipv4Cidr::new(IP, 24), None);
+        let mut sock = tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; 1024]),
+            tcp::SocketBuffer::new(vec![0; 1024]),
+        );
+        sock.listen(443).unwrap();
+        s.sockets.add(sock);
+        s.device_mut().inject(arp_request());
+        s.device_mut().inject(tcp_syn_frame(443));
+        run(&mut s, 0);
+        let segs = sent_tcp(&mut s);
+        let synack = segs.iter().find(|&&(syn, ack, ..)| syn && ack);
+        let mss = synack.expect("syn-ack").3;
+        assert_eq!(mss, Some(u16::try_from(mtu - 40).unwrap()));
+    }
+}
+
+#[test]
+fn tcp_connects_when_the_arp_reply_arrives_only_through_inject_arp() {
+    use crate::link::Link;
+    use smoltcp::socket::tcp;
+    let link = Link::new();
+    let mut sock = tcp::Socket::new(
+        tcp::SocketBuffer::new(vec![0; 1024]),
+        tcp::SocketBuffer::new(vec![0; 1024]),
+    );
+    sock.listen(443).unwrap();
+    link.a.borrow_mut().sockets.add(sock);
+    let client = link.connect(443);
+
+    let mut arp_forwarded = 0;
+    for ms in 1..=50 {
+        let now = Instant::from_millis(ms * 10);
+        link.a.borrow_mut().poll(now);
+        link.b.borrow_mut().poll(now);
+        let from_a = link.a.borrow_mut().device_mut().take_tx();
+        let from_b = link.b.borrow_mut().device_mut().take_tx();
+        for (frames, dst) in [(from_a, &link.b), (from_b, &link.a)] {
+            for f in frames {
+                if is_arp_reply(&f) {
+                    // A reply never enters the device queue; only the tap path delivers it.
+                    assert!(dst.borrow_mut().inject_arp(&f));
+                    arp_forwarded += 1;
+                } else {
+                    dst.borrow_mut().device_mut().inject(f);
+                }
+            }
+        }
+    }
+    assert!(arp_forwarded > 0, "no ARP reply was exchanged");
+    assert_eq!(link.client_state(client), tcp::State::Established);
 }

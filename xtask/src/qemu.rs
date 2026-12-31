@@ -29,7 +29,8 @@ const FIRMWARE_CANDIDATES: &[&str] = &[
     "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd",
 ];
 
-/// Builds the `qemu-system-aarch64` argument list. `gdb` adds a gdb stub and halts the CPU at reset.
+/// Builds the `qemu-system-aarch64` argument list. The guest port is forwarded over UDP (QUIC) and
+/// TCP (HTTP/1.1 and HTTP/2). `gdb` adds a gdb stub and halts the CPU at reset.
 #[must_use]
 pub fn qemu_args(firmware: &Path, image: &Path, cores: u32, port: u16, gdb: Option<u16>) -> Vec<String> {
     let s = |x: &str| x.to_owned();
@@ -48,7 +49,7 @@ pub fn qemu_args(firmware: &Path, image: &Path, cores: u32, port: u16, gdb: Opti
         s("-drive"),
         format!("file={},format=raw,if=virtio", image.display()),
         s("-netdev"),
-        format!("user,id=net0,hostfwd=udp::{port}-:{port}"),
+        format!("user,id=net0,hostfwd=udp::{port}-:{port},hostfwd=tcp::{port}-:{port}"),
         s("-device"),
         // Modern-only (device id 0x1041), which is what `quack-virtio-net` drives.
         s("virtio-net-pci,netdev=net0,disable-legacy=on"),
@@ -113,7 +114,7 @@ mod tests {
     #[test]
     fn args_select_machine_firmware_and_nic() {
         let a = qemu_args(Path::new("/fw.fd"), Path::new("/i.img"), 4, 8443, None).join(" ");
-        for f in ["-M virt,gic-version=3", "-cpu neoverse-n1", "-smp 4", "-bios /fw.fd", "virtio-net-pci", "virtio-rng-pci", "udp::8443-:8443", "-nographic"] {
+        for f in ["-M virt,gic-version=3", "-cpu neoverse-n1", "-smp 4", "-bios /fw.fd", "virtio-net-pci", "virtio-rng-pci", "hostfwd=udp::8443-:8443", "hostfwd=tcp::8443-:8443", "-nographic"] {
             assert!(a.contains(f), "{f}");
         }
     }
@@ -150,7 +151,7 @@ mod tests {
             "-drive",
             &format!("file={},format=raw,if=virtio", image.display()),
             "-netdev",
-            &format!("user,id=net0,hostfwd=udp::{port}-:{port}"),
+            &format!("user,id=net0,hostfwd=udp::{port}-:{port},hostfwd=tcp::{port}-:{port}"),
             "-device",
             "virtio-net-pci,netdev=net0,disable-legacy=on",
             "-device",
@@ -163,7 +164,8 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// Feature: fault-inject-failures, Property 2: Preservation (`qemu_args` without a gdb port)
+        /// Feature: fault-inject-failures, Property 2: Preservation (`qemu_args` without a gdb port; the
+        /// baseline gained the TCP forward in tcp-alt-svc 7.1)
         ///
         /// **Validates: Requirements 3.4**
         #[test]

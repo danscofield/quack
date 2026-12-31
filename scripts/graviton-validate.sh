@@ -7,13 +7,16 @@
 #      and ENA bring-up (Req 4.5).
 #   3. From a test client host in the same VPC, send HTTP/3 requests over many
 #      source ports and check the responses (Req 1.1).
+#   3b. When TCP_CHECKS=1, send HTTP/2 and HTTP/1.1 requests over TCP and check
+#      the protocol version, status, and Alt-Svc header (tcp-alt-svc Req 9.4).
 #   4. Check that received flows were spread across queues (Req 5.8).
 #   5. Terminate the instance (unless KEEP_INSTANCE=1).
 #
 # Required environment variables:
 #   AMI_ID          AMI produced by `cargo xtask ami`.
 #   SUBNET_ID       Subnet in the same VPC as the test client.
-#   SECURITY_GROUP  Security group allowing inbound UDP on QUACK_PORT from the client.
+#   SECURITY_GROUP  Security group allowing inbound UDP on QUACK_PORT from the client,
+#                   and inbound TCP on TCP_PORT when TCP_CHECKS=1 (see below).
 #   CLIENT_HOST     SSH destination (user@host) of a client in the same VPC.
 #                   It needs an HTTP/3 client (default: `curl --http3-only`).
 #
@@ -36,6 +39,20 @@
 #                     appended. Default 'curl -sS --http3-only -k -o /dev/null -w %{http_code}'
 #   AWS_REGION / AWS_PROFILE  Passed through to the aws CLI as usual.
 #   KEEP_INSTANCE     Set to 1 to leave the instance running.
+#   TCP_CHECKS        Default 1. Set to 0 to skip the TCP checks. When 1, the client sends
+#                     one HTTP/2 and one HTTP/1.1 request over TLS/TCP and checks the
+#                     protocol version, the status (EXPECTED_STATUS), and the Alt-Svc
+#                     header. The image must be built with `[tcp] enabled = true`.
+#                     The client needs curl with --http2 and --http1.1 (any curl).
+#   TCP_PORT          TCP port of the image. Default QUACK_PORT (the `[tcp] port` default).
+#   ALT_SVC_REGEX     ERE the Alt-Svc header value must match. Default
+#                     'h3=":<QUACK_PORT>"; ?ma=[0-9]+'.
+#
+# Security group: the SECURITY_GROUP needs two inbound rules from the client:
+#   - UDP on QUACK_PORT (QUIC, HTTP/3)
+#   - TCP on TCP_PORT (HTTP/1.1 and HTTP/2 over TLS), when TCP_CHECKS=1
+# For example: aws ec2 authorize-security-group-ingress --group-id sg-... \
+#   --protocol tcp --port 443 --source-group <client security group>
 #
 # Usage:
 #   AMI_ID=ami-... SUBNET_ID=subnet-... SECURITY_GROUP=sg-... \
@@ -63,6 +80,9 @@ DEFAULT_CLIENT_CMD='curl -sS --http3-only -k -o /dev/null -w %{http_code}'
 QUEUE_STAT_REGEX="${QUEUE_STAT_REGEX:-$DEFAULT_QUEUE_STAT_REGEX}"
 CLIENT_CMD="${CLIENT_CMD:-$DEFAULT_CLIENT_CMD}"
 KEEP_INSTANCE="${KEEP_INSTANCE:-0}"
+TCP_CHECKS="${TCP_CHECKS:-1}"
+TCP_PORT="${TCP_PORT:-$QUACK_PORT}"
+ALT_SVC_REGEX="${ALT_SVC_REGEX:-h3=\":${QUACK_PORT}\"; ?ma=[0-9]+}"
 
 INSTANCE_ID=""
 FAILURES=0
@@ -160,6 +180,38 @@ if ((ok == REQUEST_COUNT)); then
   pass "$ok/$REQUEST_COUNT HTTP/3 responses had status $EXPECTED_STATUS"
 else
   fail "only $ok/$REQUEST_COUNT HTTP/3 responses had status $EXPECTED_STATUS"
+fi
+
+# --- 3b. HTTP/2 and HTTP/1.1 over TCP (tcp-alt-svc Req 9.4) ---------------------
+# Each request checks the negotiated protocol version, the status, and the Alt-Svc header.
+# The client's curl prints the response headers (-D -) and then a final line
+# "<http_version> <http_code>" from -w.
+tcp_check() {
+  local flag="$1" want_version="$2" label="$3"
+  local out last version status
+  # shellcheck disable=SC2029  # expansion on the client side is intended
+  out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_HOST" \
+    "curl -sS -k $flag -o /dev/null -D - -w '\n%{http_version} %{http_code}\n'" \
+    "'https://${PRIVATE_IP}:${TCP_PORT}${REQUEST_PATH}'" 2>&1 || true)"
+  out="${out//$'\r'/}"
+  last="$(grep -v '^$' <<<"$out" | tail -n 1 || true)"
+  version="${last%% *}"
+  status="${last##* }"
+  if [[ "$version" != "$want_version" ]]; then
+    fail "$label: expected protocol version $want_version, got: ${out//$'\n'/ | }"
+  elif [[ "$status" != "$EXPECTED_STATUS" ]]; then
+    fail "$label: expected status $EXPECTED_STATUS, got: ${out//$'\n'/ | }"
+  elif ! grep -Eiq -- "^alt-svc:.*${ALT_SVC_REGEX}" <<<"$out"; then
+    fail "$label: no Alt-Svc header matching '$ALT_SVC_REGEX': ${out//$'\n'/ | }"
+  else
+    pass "$label: HTTP/$version status $status with Alt-Svc (Req 9.4)"
+  fi
+}
+
+if [[ "$TCP_CHECKS" == "1" ]]; then
+  log "sending HTTP/2 and HTTP/1.1 requests over TCP port $TCP_PORT from $CLIENT_HOST"
+  tcp_check --http2 2 "HTTP/2 over TCP"
+  tcp_check --http1.1 1.1 "HTTP/1.1 over TCP"
 fi
 
 # --- 4. RSS distribution (Req 5.8) ---------------------------------------------

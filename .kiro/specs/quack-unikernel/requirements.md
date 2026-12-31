@@ -215,5 +215,5 @@ This document covers the initial prototype. Items outside the prototype are list
 1. THE QUACK SHALL provide a logging facility that writes leveled, timestamped lines to the Console.
 2. WHEN the QUIC_Server accepts a connection or closes one, THE QUACK SHALL log the event with the peer address and connection duration.
 3. THE QUACK SHALL expose an HTTP endpoint through a Service_Module that returns the ENA_Driver, Network_Stack, and QUIC_Server counters.
-4. THE QUACK SHALL treat the following as outside the prototype: IPv6, TCP, HTTP/1.1 and HTTP/2, dynamic loading of Service_Modules, persistent storage, live reconfiguration, and instance types without an ENA device.
+4. THE QUACK SHALL treat the following as outside the prototype: IPv6, dynamic loading of Service_Modules, persistent storage, live reconfiguration, and instance types without an ENA device. TCP, HTTP/1.1, and HTTP/2 are covered by the `tcp-alt-svc` spec (`.kiro/specs/tcp-alt-svc/requirements.md`), which amends this criterion.
 5. WHILE the Console log rate exceeds a configured limit, THE QUACK SHALL drop excess log lines and count the drops.
