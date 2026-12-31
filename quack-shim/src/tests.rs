@@ -20,7 +20,11 @@ struct Mock {
 impl Mock {
     fn new() -> Self {
         // Allocated on the heap (not the stack) and filled with junk to prove mmap zeroes.
-        let layout = std::alloc::Layout::from_size_align(ARENA_PAGES * PAGE, PAGE).unwrap();
+        // Aligned to its own size so that chunks aligned relative to `base` are naturally
+        // aligned in absolute terms, as `Platform::free_pages` and the kernel's buddy
+        // allocator guarantee. With page alignment only, this held or not depending on where
+        // the host allocator placed the arena.
+        let layout = std::alloc::Layout::from_size_align(ARENA_PAGES * PAGE, ARENA_PAGES * PAGE).unwrap();
         // SAFETY: non-zero size; the memory is leaked for the test's lifetime.
         let p = unsafe { std::alloc::alloc(layout) };
         assert!(!p.is_null());

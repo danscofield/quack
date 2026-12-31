@@ -16,16 +16,25 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
+      # zig is the aarch64-linux-musl C/C++ compiler for BoringSSL (scripts/cross-env.sh).
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
       - name: Dependency graph has no filesystem or block-device crates
         run: scripts/ci-checks.sh tree
-      - name: Build kernel ELF and UEFI image
+      # The image needs the generated sources, linker flags, and embedded kernel that
+      # `cargo xtask build` provides; a plain `cargo build` of the binaries does not produce it.
+      - name: Build kernel ELF, UEFI stub, and disk image
         run: |
-          cargo build --release --target aarch64-unknown-linux-musl -p quack-kernel --bin quack-kernel
-          cargo build --release --target aarch64-unknown-uefi -p quack-boot --bin quack-boot
+          . scripts/cross-env.sh
+          cargo xtask build --config xtask/smoke/quack.toml
+          cargo xtask package
       - name: Image machine type is aarch64
         run: scripts/ci-checks.sh elf
       - name: Clippy (-D warnings)
-        run: scripts/ci-checks.sh clippy
+        run: |
+          . scripts/cross-env.sh
+          scripts/ci-checks.sh clippy
       - name: cargo deny
         run: scripts/ci-checks.sh deny
       - name: Tests

@@ -93,10 +93,12 @@ fn global() -> &'static Global {
     })
 }
 /// The shared logger.
+#[must_use]
 pub fn log() -> &'static Logger {
     global().log
 }
 /// The shared counter registry.
+#[must_use]
 pub fn stats() -> &'static StatsRegistry {
     &global().stats
 }
@@ -160,8 +162,9 @@ fn init_devices(_cores: usize, log: &Logger) -> Vec<TakeOnce<CoreNic>> {
 ///
 /// Brings up logging and stats, the NIC, and registers the executor hooks. The per-core
 /// network stacks (DHCP), module router, and QUIC servers start when the cores run.
+// `extern "Rust"` matches the kernel's `unsafe extern "Rust"` declaration in `arch.rs`.
 #[unsafe(no_mangle)]
-pub fn quack_app_init(boot_info: &'static BootInfo) {
+pub extern "Rust" fn quack_app_init(boot_info: &'static BootInfo) {
     BOOT_INFO.store(core::ptr::from_ref(boot_info).cast_mut(), Ordering::Release);
     core_setup(0);
     let log: &'static Logger = Box::leak(Box::new(Logger::new(&UartSink, &BootClock, Level::Info, config::LOG_LINES_PER_SECOND)));

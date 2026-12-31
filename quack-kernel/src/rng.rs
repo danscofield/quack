@@ -223,7 +223,9 @@ fn hw_source() -> Option<HwSource> {
     let isar0: u64;
     // SAFETY: reading an ID register has no side effects.
     unsafe { core::arch::asm!("mrs {}, ID_AA64ISAR0_EL1", out(reg) isar0, options(nomem, nostack, preserves_flags)) };
-    if (isar0 >> 60) & 0xf == 0 {
+    // ID_AA64ISAR0_EL1.RNDR, bits 63:60: zero means no FEAT_RNG.
+    let rndr_field = (isar0 >> 60) & 0xf;
+    if rndr_field == 0 {
         return None;
     }
     Some(rndr)

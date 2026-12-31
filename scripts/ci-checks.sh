@@ -47,7 +47,7 @@ check_tree() {
 }
 
 check_elf() {
-  [ -f "$KERNEL_ELF" ] || fail "missing $KERNEL_ELF (run: cargo build --release --target $KERNEL_TARGET -p quack-kernel --bin quack-kernel)"
+  [ -f "$KERNEL_ELF" ] || fail "missing $KERNEL_ELF (run: cargo xtask build --config xtask/smoke/quack.toml)"
   python3 - "$KERNEL_ELF" "$EFI_PE" <<'PY'
 import struct, sys, os
 elf, pe = sys.argv[1], sys.argv[2]
@@ -75,7 +75,8 @@ PY
 }
 
 check_clippy() {
-  cargo clippy --workspace --all-targets -- -D warnings
+  # quack-boot is a no_std UEFI binary; it is checked for its own target below.
+  cargo clippy --workspace --exclude quack-boot --all-targets -- -D warnings
   cargo clippy --target "$KERNEL_TARGET" -p quack-kernel -p quack-shim -p quack-app -- -D warnings
   cargo clippy --target aarch64-unknown-uefi -p quack-boot -- -D warnings
 }

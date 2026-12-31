@@ -2,6 +2,7 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
+use core::fmt::Write as _;
 use quack_ena::EnaCounters;
 use quack_kernel::nic::{EnaQueueNic, target::TargetHal};
 use quack_net::{NetDevice, TxFull};
@@ -24,7 +25,10 @@ impl AppNic for EnaQueueNic<TargetHal> {
     fn rx_debug(&mut self) -> Option<String> {
         let s = self.rx_state();
         let c = self.counters();
-        let head: String = s.head_raw.iter().map(|b| format!("{b:02x}")).collect();
+        let head = s.head_raw.iter().fold(String::with_capacity(2 * s.head_raw.len()), |mut h, b| {
+            let _ = write!(h, "{b:02x}");
+            h
+        });
         Some(format!(
             "q{} rx {} drop {} err {}, cq_head {} tail {}, written {}/{}, ready {}, head {head}, db {:#x}",
             self.queue_index(),
