@@ -10,7 +10,7 @@ use crate::stats::{
 use quack_kernel::executor::IDLE;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
-use alloc::vec::Vec;
+use alloc::sync::Arc;
 use core::cell::{RefCell, UnsafeCell};
 use core::net::Ipv4Addr;
 use core::sync::atomic::Ordering;
@@ -28,12 +28,14 @@ static LEASE: Mutex<Option<Lease>> = Mutex::new(None);
 /// ARP replies forwarded from other cores. RSS hashes IP headers, so the device delivers an ARP
 /// reply to one queue only, while every core sends ARP requests of its own: without
 /// forwarding, a core whose replies land elsewhere never resolves a neighbor and cannot answer.
-static ARP_INBOX: [Mutex<VecDeque<Vec<u8>>>; MAX_CORES] = [const { Mutex::new(VecDeque::new()) }; MAX_CORES];
+type ArpInbox = Mutex<VecDeque<Arc<[u8]>>>;
+static ARP_INBOX: [ArpInbox; MAX_CORES] = [const { Mutex::new(VecDeque::new()) }; MAX_CORES];
 /// Replies kept per inbox; older ones are dropped (a core polls at least every millisecond).
 const ARP_INBOX_MAX: usize = 16;
 
-/// Copies an ARP reply received on core `from` to the inboxes of the other `cores` cores.
+/// Make a single owned copy before the driver reposts the borrowed DMA slot.
 fn forward_arp(from: usize, cores: usize, frame: &[u8]) {
+    let frame: Arc<[u8]> = Arc::from(frame);
     for (core, inbox) in ARP_INBOX.iter().enumerate().take(cores) {
         if core == from {
             continue;
@@ -42,7 +44,7 @@ fn forward_arp(from: usize, cores: usize, frame: &[u8]) {
         if q.len() >= ARP_INBOX_MAX {
             q.pop_front();
         }
-        q.push_back(frame.to_vec());
+        q.push_back(Arc::clone(&frame));
     }
 }
 
@@ -143,11 +145,13 @@ impl CoreState {
         let forwarded = core::mem::take(&mut *ARP_INBOX[self.core].lock().unwrap_or_else(PoisonError::into_inner));
         let (result, addr, lease, counters, driver) = {
             let mut s = self.stack.borrow_mut();
-            for frame in &forwarded {
-                s.inject_arp(frame);
+            for frame in forwarded {
+                s.inject_shared_arp(frame);
             }
             let result = s.poll(instant(now_us));
-            (result, s.ipv4_addr(), s.lease().cloned(), s.counters(), s.device_mut().driver_counters())
+            // A lease owns a DNS server vector. Don't clone it on every poll.
+            let changed = s.lease().filter(|l| self.core == 0 && self.published.as_ref() != Some(*l));
+            (result, s.ipv4_addr(), changed.cloned(), s.counters(), s.device_mut().driver_counters())
         };
         self.next_deadline_us = result.next_deadline.and_then(|d| u64::try_from(d.total_micros()).ok());
         self.net.sync(net_values(&counters));
@@ -184,18 +188,16 @@ impl CoreState {
         moved || result.sockets_changed || result.address_changed
     }
 
-    fn track_address(&mut self, addr: Option<Ipv4Addr>, lease: Option<Lease>) {
-        let mut shared = LEASE.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.core == 0 {
-            if let Some(l) = lease.filter(|l| self.published.as_ref() != Some(l)) {
-                log().info("dhcp", format_args!("lease {} router {:?}", l.address, l.router));
-                *shared = Some(l.clone());
-                self.published = Some(l);
+    fn track_address(&mut self, addr: Option<Ipv4Addr>, changed: Option<Lease>) {
+        if let Some(l) = changed {
+            log().info("dhcp", format_args!("lease {} router {:?}", l.address, l.router));
+            *LEASE.lock().unwrap_or_else(PoisonError::into_inner) = Some(l.clone());
+            self.published = Some(l);
+        } else if self.core != 0 && addr.is_none() {
+            let shared = LEASE.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(l) = shared.as_ref() {
+                self.stack.borrow_mut().set_static_ipv4(l.address, l.router);
             }
-        } else if addr.is_none()
-            && let Some(l) = shared.clone()
-        {
-            self.stack.borrow_mut().set_static_ipv4(l.address, l.router);
         }
         // A replaced or removed address ends the server's usefulness: drain it (Requirement 6).
         let now = self.stack.borrow().ipv4_addr();

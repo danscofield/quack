@@ -5,7 +5,7 @@
 //! software ENA model. The target `Hal` (`target` module) is bare-metal only.
 use crate::pci::PciDevice;
 use quack_ena::{ENA_POLL_BUDGET, EnaCounters, EnaDevice, Hal, PciFunction, regs};
-use quack_net::{NetDevice, TxFull};
+use quack_net::{NetDevice, Receive, TxFull};
 use core::cell::UnsafeCell;
 
 /// First PCI function that is an ENA device (Requirement 4.1).
@@ -58,6 +58,28 @@ impl<H: Hal> EnaNic<H> {
     }
 }
 
+fn send_with<H: Hal>(
+    qp: &mut quack_ena::QueuePair<'_, H>,
+    len: usize,
+    fill: &mut dyn FnMut(&mut [u8]),
+) -> Result<(), TxFull> {
+    if qp.tx_free() == 0 {
+        qp.poll_tx_completions(ENA_POLL_BUDGET);
+    }
+    qp.try_send_with(len, fill).map_err(|_| TxFull)
+}
+
+fn receive<H: Hal>(
+    qp: &mut quack_ena::QueuePair<'_, H>,
+    budget: usize,
+    sink: &mut Receive<'_>,
+) -> usize {
+    qp.poll_tx_completions(ENA_POLL_BUDGET);
+    qp.poll_rx_with_tx(budget, |frame, tx| {
+        sink(frame, &mut |len, fill| tx.try_send_with(len, fill).map_err(|_| TxFull))
+    })
+}
+
 impl<H: Hal> NetDevice for EnaNic<H> {
     fn mac(&self) -> [u8; 6] {
         self.dev.mac()
@@ -77,10 +99,12 @@ impl<H: Hal> NetDevice for EnaNic<H> {
         qp.try_send(frame).map_err(|_| TxFull)
     }
 
-    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
-        let mut qp = self.dev.queue_pair(self.queue);
-        qp.poll_tx_completions(ENA_POLL_BUDGET);
-        qp.poll_rx(budget, sink)
+    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+        send_with(&mut self.dev.queue_pair(self.queue), len, fill)
+    }
+
+    fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
+        receive(&mut self.dev.queue_pair(self.queue), budget, sink)
     }
     fn irq_capable(&self) -> bool {
         self.dev.queue_interrupts_routed(self.queue)
@@ -180,11 +204,11 @@ impl<H: Hal> NetDevice for EnaQueueNic<H> {
             qp.try_send(frame).map_err(|_| TxFull)
         })
     }
-    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
-        self.with_queue(|qp| {
-            qp.poll_tx_completions(ENA_POLL_BUDGET);
-            qp.poll_rx(budget, sink)
-        })
+    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+        self.with_queue(|qp| send_with(qp, len, fill))
+    }
+    fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
+        self.with_queue(|qp| receive(qp, budget, sink))
     }
     fn irq_capable(&self) -> bool {
         // SAFETY: `routed` is written only during bring-up, before queue pairs are handed out.

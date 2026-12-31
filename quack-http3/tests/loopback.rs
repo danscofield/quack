@@ -267,7 +267,9 @@ impl Client {
 // ------------------------------------------------------------------ harness
 
 fn router() -> Router {
-    Router::new().route("/hello", get(|| async { HELLO }))
+    Router::new()
+        .route("/hello", get(|| async { HELLO }))
+        .route("/echo", axum::routing::post(|body: bytes::Bytes| async move { body }))
 }
 
 struct Env {
@@ -359,6 +361,51 @@ async fn handshake_alpn_request_and_connection_logs() {
                 && l.contains("reason=peer app=true code=0x100")),
             "{lines:?}"
         );
+    }))
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn echo_across_flow_control_and_enforce_request_limit() {
+    const LIMIT: usize = 1024 * 1024;
+    Box::pin(with_server(config(Duration::from_secs(10), false), |env| async move {
+        let mut c = Client::new(&env.net, 50040, &[b"h3"]);
+        c.connect().await;
+        let hdrs = [
+            h3::Header::new(b":method", b"POST"),
+            h3::Header::new(b":scheme", b"https"),
+            h3::Header::new(b":authority", b"localhost"),
+            h3::Header::new(b":path", b"/echo"),
+        ];
+        // The echoed response exceeds both the client's stream and connection
+        // windows. A repeated prefix or missing suffix must not pass this check.
+        let data: Vec<_> = (0..251u8).cycle().take(LIMIT + 1).collect();
+        for len in [LIMIT, LIMIT + 1] {
+            let sid = c.h3.as_mut().unwrap().send_request(&mut c.conn, &hdrs, false).unwrap();
+            let mut remaining = &data[..len];
+            c.until(|c| {
+                if !remaining.is_empty() {
+                    match c.h3.as_mut().unwrap().send_body(&mut c.conn, sid, remaining, true) {
+                        Ok(n) => remaining = &remaining[n..],
+                        Err(h3::Error::Done | h3::Error::StreamBlocked) => {}
+                        Err(e) => panic!("sending request: {e}"),
+                    }
+                }
+                c.finished.contains(&sid)
+            })
+            .await;
+            assert!(remaining.is_empty());
+            let (status, body) = c.responses.remove(&sid).unwrap();
+            if len == LIMIT {
+                assert_eq!(status, 200);
+                assert_eq!(body.len(), len);
+                assert!(body == data[..len]);
+            } else {
+                assert_eq!(status, 413);
+                assert!(body.is_empty());
+            }
+        }
+        assert_eq!(env.stats.get("quic_requests"), Some(1));
     }))
     .await;
 }

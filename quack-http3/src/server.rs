@@ -1,6 +1,7 @@
 //! QUIC server: per-core receive loop, connection table, Retry, connection limit, drain,
 //! HTTP/3 error closing, and request dispatch through the axum `Router`
 //! (requirements 8.1 to 8.10 and 13.2).
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::rc::Rc;
@@ -16,7 +17,7 @@ use axum::Router;
 use boring::pkey::PKey;
 use boring::ssl::{SslContextBuilder, SslMethod, SslVersion};
 use boring::x509::X509;
-use bytes::Bytes;
+use bytes::{BufMut, Bytes};
 use hmac::{Hmac, Mac};
 use quack_counters::{Counter, StatsRegistry};
 use quack_log::Logger;
@@ -254,13 +255,16 @@ impl QuicServer {
     /// Request handlers run as local tasks inside this future.
     pub async fn run<S: DatagramSocket>(self, sock: S, router: Router) -> SocketError {
         let local = tokio::task::LocalSet::new();
-        local.run_until(self.run_loop(sock, router)).await
+        // Keep the connection loop's state off the caller's stack. Allocate
+        // once per server, not each time a datagram needs to await TX space.
+        local.run_until(Box::pin(self.run_loop(sock, router))).await
     }
 
     async fn run_loop<S: DatagramSocket>(self, sock: S, router: Router) -> SocketError {
         let port = self.cfg.port;
         let (mut state, mut rx) = self.into_state(router);
         let mut buf = vec![0u8; RECV_BUF];
+        let mut packets = Packets::new(&sock);
         loop {
             enum Ev {
                 Dgram(Result<(usize, SocketAddr), SocketError>),
@@ -273,23 +277,21 @@ impl QuicServer {
                 () = sleep_until_opt(deadline) => Ev::Timer,
                 Some(d) = rx.recv() => Ev::Done(d),
             };
-            let outs = match ev {
+            let result = match ev {
                 Ev::Dgram(Ok((len, from))) => {
                     let local = SocketAddr::new(sock.local_ip(), port);
-                    state.on_datagram(&mut buf[..len], from, local)
+                    state.on_datagram(&mut buf[..len], from, local, &mut packets).await
                 }
                 Ev::Dgram(Err(SocketError::Closed)) => return SocketError::Closed,
                 Ev::Dgram(Err(_)) => {
-                    state.stats.dropped.inc();
-                    Vec::new()
+                    state.app.stats.dropped.inc();
+                    continue;
                 }
-                Ev::Timer => state.on_timers(),
-                Ev::Done(d) => state.on_response(d),
+                Ev::Timer => state.on_timers(&mut packets).await,
+                Ev::Done(d) => state.on_response(d, &mut packets).await,
             };
-            for (pkt, dst) in outs {
-                if sock.send_to(&pkt, dst).await == Err(SocketError::Closed) {
-                    return SocketError::Closed;
-                }
+            if let Err(e) = result {
+                return e;
             }
         }
     }
@@ -300,14 +302,16 @@ impl QuicServer {
             State {
                 cfg: self.cfg,
                 qcfg: self.qcfg,
-                h3cfg: self.h3cfg,
                 token_key: self.token_key,
                 cid_key: self.cid_key,
                 ctl: self.ctl,
-                stats: self.stats,
-                log: self.log,
-                router,
-                tx,
+                app: Application {
+                    h3cfg: self.h3cfg,
+                    stats: self.stats,
+                    log: self.log,
+                    router,
+                    tx,
+                },
                 conns: BTreeMap::new(),
                 by_cid: BTreeMap::new(),
                 timers: BTreeSet::new(),
@@ -335,56 +339,69 @@ struct Done {
 
 struct ReqState {
     list: Vec<h3::Header>,
-    body: Vec<u8>,
-    oversize: bool,
+    /// `None` once oversized: release the allocation and drain through FIN.
+    body: Option<Vec<u8>>,
 }
 
 struct Pending {
     stream: u64,
     headers: Option<Vec<h3::Header>>,
     body: Bytes,
-    off: usize,
 }
+
+/// Share Axum's static or owned response bytes with the retransmission queue.
+/// Only ordinary slice writes (such as frame headers) need a new backing store.
+#[derive(Clone, Debug, Default)]
+struct BytesFactory;
+
+impl quiche::BufFactory for BytesFactory {
+    type Buf = Bytes;
+    type DgramBuf = Bytes;
+
+    fn buf_from_slice(buf: &[u8]) -> Bytes {
+        Bytes::copy_from_slice(buf)
+    }
+
+    fn dgram_buf_from_slice(buf: &[u8]) -> Bytes {
+        Bytes::copy_from_slice(buf)
+    }
+}
+
+type Transport = quiche::Connection<BytesFactory>;
 
 struct Conn {
     #[allow(clippy::struct_field_names)] // `conn` is the QUIC transport, `h3` the HTTP/3 layer
-    conn: quiche::Connection,
+    conn: Transport,
     h3: Option<h3::Connection>,
     peer: SocketAddr,
     opened: Instant,
-    scid: Vec<u8>,
+    scid: [u8; SCID_LEN],
     requests: BTreeMap<u64, ReqState>,
     pending: Vec<Pending>,
     deadline: Option<Instant>,
 }
 
-/// An outgoing datagram and its destination.
-type Out = (Vec<u8>, SocketAddr);
-
-struct State {
-    cfg: QuicConfig,
-    qcfg: quiche::Config,
+/// Separate the application from the connection table so a connection can be
+/// serviced in place, including while awaiting the socket.
+struct Application {
     h3cfg: h3::Config,
-    token_key: RetryTokenKey,
-    cid_key: [u8; RETRY_KEY_LEN],
-    ctl: DrainHandle,
     stats: Stats,
     log: &'static Logger,
     router: Router,
     tx: UnboundedSender<Done>,
-    conns: BTreeMap<u64, Conn>,
-    by_cid: BTreeMap<Vec<u8>, u64>,
-    timers: BTreeSet<(Instant, u64)>,
-    next_serial: u64,
 }
 
-/// Packet fields copied out of the borrowed header.
-struct Hdr {
-    ty: quiche::Type,
-    version: u32,
-    dcid: Vec<u8>,
-    scid: Vec<u8>,
-    token: Vec<u8>,
+struct State {
+    cfg: QuicConfig,
+    qcfg: quiche::Config,
+    token_key: RetryTokenKey,
+    cid_key: [u8; RETRY_KEY_LEN],
+    ctl: DrainHandle,
+    app: Application,
+    conns: BTreeMap<u64, Conn>,
+    by_cid: BTreeMap<[u8; SCID_LEN], u64>,
+    timers: BTreeSet<(Instant, u64)>,
+    next_serial: u64,
 }
 
 impl State {
@@ -415,135 +432,116 @@ impl State {
         self.token_key.validate(peer, odcid, tag).then_some(odcid)
     }
 
-    fn lookup(&self, h: &Hdr) -> Option<u64> {
-        if let Some(s) = self.by_cid.get(&h.dcid) {
-            return Some(*s);
+    /// Route using only the invariant DCID fields (RFC 8999 section 5).
+    /// `Header::from_slice` allocates owned IDs even for 1-RTT packets. Leave
+    /// full parsing and validation of known connections to `conn.recv`.
+    fn lookup(&self, pkt: &[u8]) -> Option<u64> {
+        if pkt.first()? & 0x80 == 0 {
+            return self.by_cid.get(pkt.get(1..1 + SCID_LEN)?).copied();
         }
-        if h.ty == quiche::Type::Short {
-            return None;
-        }
+        let len = usize::from(*pkt.get(5)?);
+        let dcid = pkt.get(6..6 + len)?;
         // A client keeps using its original DCID until it hears from the server.
-        self.by_cid.get(self.derive_cid(&h.dcid).as_slice()).copied()
+        self.by_cid.get(dcid).or_else(|| self.by_cid.get(&self.derive_cid(dcid))).copied()
     }
 
-    /// Handle one received datagram and return the datagrams to send.
-    fn on_datagram(&mut self, pkt: &mut [u8], from: SocketAddr, local: SocketAddr) -> Vec<Out> {
-        let len = pkt.len();
-        let Ok(h) = quiche::Header::from_slice(pkt, SCID_LEN) else {
-            self.stats.dropped.inc();
-            return Vec::new();
+    async fn on_datagram(
+        &mut self, pkt: &mut [u8], from: SocketAddr, local: SocketAddr,
+        packets: &mut Packets<'_, impl DatagramSocket>,
+    ) -> Result<(), SocketError> {
+        let Some(serial) = self.lookup(pkt) else {
+            return self.on_unknown(pkt, from, local, packets).await;
         };
-        let hdr = Hdr {
-            ty: h.ty,
-            version: h.version,
-            dcid: h.dcid.to_vec(),
-            scid: h.scid.to_vec(),
-            token: h.token.clone().unwrap_or_default(),
+        let Some(c) = self.conns.get_mut(&serial) else {
+            return Ok(());
         };
-
-        if let Some(serial) = self.lookup(&hdr) {
-            let Some(mut c) = self.conns.remove(&serial) else {
-                return Vec::new();
-            };
-            let info = quiche::RecvInfo { from, to: local };
-            if let Err(e) = c.conn.recv(pkt, info) {
-                if e != quiche::Error::Done {
-                    self.stats.dropped.inc();
-                }
-            }
-            return self.service(serial, c);
+        if let Err(e) = c.conn.recv(pkt, quiche::RecvInfo { from, to: local })
+            && e != quiche::Error::Done
+        {
+            self.app.stats.dropped.inc();
         }
-
-        self.on_unknown(&hdr, pkt, len, from, local)
+        self.service(serial, packets).await
     }
 
     /// A packet for a connection that is not in the table. Only a well-formed client
     /// Initial can create state.
-    fn on_unknown(&mut self, hdr: &Hdr, pkt: &mut [u8], len: usize, from: SocketAddr, local: SocketAddr) -> Vec<Out> {
-        if hdr.ty != quiche::Type::Initial {
-            self.stats.dropped.inc();
-            return Vec::new();
+    async fn on_unknown(
+        &mut self, pkt: &mut [u8], from: SocketAddr, local: SocketAddr,
+        packets: &mut Packets<'_, impl DatagramSocket>,
+    ) -> Result<(), SocketError> {
+        if pkt.len() < MIN_INITIAL_DATAGRAM || pkt[0] & 0x80 == 0 {
+            self.app.stats.dropped.inc();
+            return Ok(());
         }
-        if len < MIN_INITIAL_DATAGRAM || hdr.dcid.len() < 8 {
-            self.stats.dropped.inc();
-            return Vec::new();
+        let Ok(hdr) = quiche::Header::from_slice(pkt, SCID_LEN) else {
+            self.app.stats.dropped.inc();
+            return Ok(());
+        };
+        if hdr.ty != quiche::Type::Initial || hdr.dcid.len() < 8 {
+            self.app.stats.dropped.inc();
+            return Ok(());
         }
         if !quiche::version_is_supported(hdr.version) {
-            let mut out = [0u8; 256];
-            let scid = quiche::ConnectionId::from_ref(&hdr.scid);
-            let dcid = quiche::ConnectionId::from_ref(&hdr.dcid);
-            return match quiche::negotiate_version(&scid, &dcid, &mut out) {
-                Ok(n) => vec![(out[..n].to_vec(), from)],
-                Err(_) => Vec::new(),
-            };
+            if let Ok(n) = quiche::negotiate_version(&hdr.scid, &hdr.dcid, &mut packets.buf) {
+                return packets.send(n, from).await;
+            }
+            return Ok(());
         }
 
-        let mut odcid: Option<Vec<u8>> = None;
-        let local_scid: Vec<u8>;
-        if self.cfg.retry {
-            if hdr.token.is_empty() {
-                // Stateless: nothing is allocated until the client echoes a valid token.
+        let (local_scid, odcid) = if self.cfg.retry {
+            let token = hdr.token.as_deref().unwrap_or_default();
+            if token.is_empty() {
+                // Stateless until the client echoes a valid token.
                 let new_scid = self.derive_cid(&hdr.dcid);
                 let token = self.mint_wire_token(&from, &hdr.dcid);
-                let mut out = [0u8; 512];
-                let r = quiche::retry(
-                    &quiche::ConnectionId::from_ref(&hdr.scid),
-                    &quiche::ConnectionId::from_ref(&hdr.dcid),
+                if let Ok(n) = quiche::retry(
+                    &hdr.scid,
+                    &hdr.dcid,
                     &quiche::ConnectionId::from_ref(&new_scid),
                     &token,
                     hdr.version,
-                    &mut out,
-                );
-                return match r {
-                    Ok(n) => {
-                        self.stats.retries.inc();
-                        vec![(out[..n].to_vec(), from)]
-                    }
-                    Err(_) => Vec::new(),
-                };
+                    &mut packets.buf,
+                ) {
+                    self.app.stats.retries.inc();
+                    return packets.send(n, from).await;
+                }
+                return Ok(());
             }
-            if hdr.dcid.len() != SCID_LEN {
-                self.stats.dropped.inc();
-                return Vec::new();
-            }
-            let Some(o) = self.open_wire_token(&from, &hdr.token) else {
-                self.stats.dropped.inc();
-                return Vec::new();
+            let (Ok(scid), Some(original)) = (hdr.dcid.as_ref().try_into(), self.open_wire_token(&from, token)) else {
+                self.app.stats.dropped.inc();
+                return Ok(());
             };
-            odcid = Some(o.to_vec());
-            local_scid = hdr.dcid.clone();
+            (scid, Some(quiche::ConnectionId::from_ref(original)))
         } else {
-            local_scid = self.derive_cid(&hdr.dcid).to_vec();
-        }
+            (self.derive_cid(&hdr.dcid), None)
+        };
 
         let scid_ref = quiche::ConnectionId::from_ref(&local_scid);
-        let odcid_ref = odcid.as_deref().map(quiche::ConnectionId::from_ref);
-        let Ok(mut conn) =
-            quiche::accept(&scid_ref, odcid_ref.as_ref(), local, from, &mut self.qcfg)
-        else {
-            self.stats.dropped.inc();
-            return Vec::new();
+        let Ok(mut conn) = quiche::accept_with_buf_factory::<BytesFactory>(
+            &scid_ref, odcid.as_ref(), local, from, &mut self.qcfg,
+        ) else {
+            self.app.stats.dropped.inc();
+            return Ok(());
         };
         if conn.recv(pkt, quiche::RecvInfo { from, to: local }).is_err() {
-            self.stats.dropped.inc();
-            return Vec::new();
+            self.app.stats.dropped.inc();
+            return Ok(());
         }
 
         if self.conns.len() >= self.cfg.max_connections || self.ctl.is_draining() {
-            // Refuse. The connection object lives only on this stack frame, is never put
-            // in the table, and is dropped after the CONNECTION_REFUSED close is flushed.
-            self.stats.refused.inc();
+            // Keep the temporary transport out of the table and off the async
+            // frame while its CONNECTION_REFUSED close is flushed.
+            self.app.stats.refused.inc();
             let _ = conn.close(false, CONNECTION_REFUSED, b"server busy");
-            let (outs, _) = flush_packets(&mut conn);
-            return outs;
+            return packets.flush(&mut Box::new(conn)).await;
         }
 
         let serial = self.next_serial;
         self.next_serial += 1;
-        self.by_cid.insert(local_scid.clone(), serial);
+        self.by_cid.insert(local_scid, serial);
         self.ctl.open.set(self.conns.len() + 1);
-        self.stats.accepted.inc();
-        self.log.info(
+        self.app.stats.accepted.inc();
+        self.app.log.info(
             "quic",
             format_args!("conn open peer={from} open={}", self.conns.len() + 1),
         );
@@ -557,79 +555,79 @@ impl State {
             pending: Vec::new(),
             deadline: None,
         };
-        self.service(serial, c)
+        self.conns.insert(serial, c);
+        self.service(serial, packets).await
     }
 
-    fn on_timers(&mut self) -> Vec<Out> {
+    async fn on_timers(&mut self, packets: &mut Packets<'_, impl DatagramSocket>) -> Result<(), SocketError> {
         let now = Instant::now();
-        let mut outs = Vec::new();
         while let Some(&(at, serial)) = self.timers.first() {
             if at > now {
                 break;
             }
             self.timers.remove(&(at, serial));
-            if let Some(mut c) = self.conns.remove(&serial) {
+            if let Some(c) = self.conns.get_mut(&serial) {
                 c.deadline = None;
                 c.conn.on_timeout();
-                outs.extend(self.service(serial, c));
+                self.service(serial, packets).await?;
             }
         }
-        outs
+        Ok(())
     }
 
     fn next_deadline(&self) -> Option<Instant> {
         self.timers.first().map(|&(at, _)| at)
     }
 
-    fn on_response(&mut self, d: Done) -> Vec<Out> {
-        let Some(mut c) = self.conns.remove(&d.serial) else {
-            return Vec::new();
+    async fn on_response(&mut self, d: Done, packets: &mut Packets<'_, impl DatagramSocket>) -> Result<(), SocketError> {
+        let Some(c) = self.conns.get_mut(&d.serial) else {
+            return Ok(());
         };
         c.pending.push(Pending {
             stream: d.stream,
             headers: Some(response_to_h3_headers(&d.parts)),
             body: d.body,
-            off: 0,
         });
-        self.service(d.serial, c)
+        self.service(d.serial, packets).await
     }
 
-    /// Run the HTTP/3 layer for `c`, flush its packets, and put it back in the table, or
-    /// retire it when quiche reports it closed. `c` must not be in `self.conns`.
-    fn service(&mut self, serial: u64, mut c: Conn) -> Vec<Out> {
+    /// Run HTTP/3, drain transport output, then re-arm the timer or retire the connection.
+    async fn service(&mut self, serial: u64, packets: &mut Packets<'_, impl DatagramSocket>) -> Result<(), SocketError> {
+        let Some(c) = self.conns.get_mut(&serial) else {
+            return Ok(());
+        };
         if c.h3.is_none() && c.conn.is_established() {
-            match h3::Connection::with_transport(&mut c.conn, &self.h3cfg) {
+            match h3::Connection::with_transport(&mut c.conn, &self.app.h3cfg) {
                 Ok(h) => c.h3 = Some(h),
-                Err(e) => self.close_h3(&mut c, &e),
+                Err(e) => self.app.close_h3(c, &e),
             }
         }
         if let Some(mut h3c) = c.h3.take() {
-            self.pump_h3(serial, &mut c, &mut h3c);
+            self.app.pump_h3(serial, c, &mut h3c);
             c.h3 = Some(h3c);
         }
 
-        let (outs, _) = flush_packets(&mut c.conn);
+        packets.flush(&mut c.conn).await?;
 
         if let Some(old) = c.deadline.take() {
             self.timers.remove(&(old, serial));
         }
         if c.conn.is_closed() {
-            self.retire(&c);
-            return outs;
-        }
-        if let Some(t) = c.conn.timeout() {
+            if let Some(c) = self.conns.remove(&serial) {
+                self.retire(&c);
+            }
+        } else if let Some(t) = c.conn.timeout() {
             let at = Instant::now() + t;
             c.deadline = Some(at);
             self.timers.insert((at, serial));
         }
-        self.conns.insert(serial, c);
-        outs
+        Ok(())
     }
 
     fn retire(&mut self, c: &Conn) {
         self.by_cid.remove(&c.scid);
         self.ctl.open.set(self.conns.len());
-        self.stats.closed.inc();
+        self.app.stats.closed.inc();
         let ms = c.opened.elapsed().as_millis();
         let reason = if c.conn.is_timed_out() {
             String::from("idle_timeout")
@@ -640,12 +638,15 @@ impl State {
         } else {
             String::from("closed")
         };
-        self.log.info(
+        self.app.log.info(
             "quic",
             format_args!("conn close peer={} duration_ms={ms} reason={reason}", c.peer),
         );
     }
 
+}
+
+impl Application {
     fn close_h3(&self, c: &mut Conn, e: &h3::Error) {
         self.stats.h3_errors.inc();
         // `Done` means the connection is already closing.
@@ -661,30 +662,35 @@ impl State {
         loop {
             match h3c.poll(&mut c.conn) {
                 Ok((sid, h3::Event::Headers { list, more_frames })) => {
+                    // Trailers must not replace the original headers or reset the body limit.
+                    if c.requests.contains_key(&sid) {
+                        continue;
+                    }
                     if more_frames {
-                        c.requests.insert(sid, ReqState { list, body: Vec::new(), oversize: false });
+                        c.requests.insert(sid, ReqState { list, body: Some(Vec::new()) });
                     } else {
                         self.dispatch(serial, c, sid, &list, Bytes::new());
                     }
                 }
                 Ok((sid, h3::Event::Data)) => {
-                    let mut tmp = [0u8; 2048];
-                    while let Ok(n) = h3c.recv_body(&mut c.conn, sid, &mut tmp) {
-                        if let Some(r) = c.requests.get_mut(&sid) {
-                            if r.body.len() + n > MAX_REQUEST_BODY {
-                                r.oversize = true;
-                            } else {
-                                r.body.extend_from_slice(&tmp[..n]);
-                            }
+                    match recv_request_body(h3c, c, sid) {
+                        Ok(()) | Err(h3::Error::Done) => {}
+                        Err(h3::Error::TransportError(quiche::Error::StreamReset(_))) => {
+                            c.requests.remove(&sid);
+                            c.pending.retain(|p| p.stream != sid);
+                        }
+                        Err(e) => {
+                            self.close_h3(c, &e);
+                            break;
                         }
                     }
                 }
                 Ok((sid, h3::Event::Finished)) => {
                     if let Some(r) = c.requests.remove(&sid) {
-                        if r.oversize {
-                            c.pending.push(status_only(sid, http::StatusCode::PAYLOAD_TOO_LARGE));
+                        if let Some(body) = r.body {
+                            self.dispatch(serial, c, sid, &r.list, Bytes::from(body));
                         } else {
-                            self.dispatch(serial, c, sid, &r.list, Bytes::from(r.body));
+                            c.pending.push(status_only(sid, http::StatusCode::PAYLOAD_TOO_LARGE));
                         }
                     }
                 }
@@ -736,6 +742,26 @@ impl State {
     }
 }
 
+/// Read directly into the eventual `Bytes` allocation. At the exact limit probe
+/// for more data without growing the vector; only a positive read means 413.
+fn recv_request_body(h3c: &mut h3::Connection, c: &mut Conn, sid: u64) -> h3::Result<()> {
+    let mut req = c.requests.get_mut(&sid);
+    if let Some(body) = req.as_mut().and_then(|r| r.body.as_mut()) {
+        while body.len() < MAX_REQUEST_BODY {
+            let remaining = MAX_REQUEST_BODY - body.len();
+            h3c.recv_body_buf(&mut c.conn, sid, (&mut *body).limit(remaining))?;
+        }
+    }
+    // Drain through Done to re-arm Data events and return flow-control credit.
+    let mut discard = [0; 2048];
+    loop {
+        h3c.recv_body_buf(&mut c.conn, sid, &mut discard[..])?;
+        if let Some(r) = req.take() {
+            r.body = None;
+        }
+    }
+}
+
 fn status_only(stream: u64, status: http::StatusCode) -> Pending {
     let (mut parts, ()) = http::Response::new(()).into_parts();
     parts.status = status;
@@ -743,13 +769,12 @@ fn status_only(stream: u64, status: http::StatusCode) -> Pending {
         stream,
         headers: Some(response_to_h3_headers(&parts)),
         body: Bytes::new(),
-        off: 0,
     }
 }
 
 /// Write as much of a response as flow control allows. Returns `true` when the response
 /// is complete or abandoned.
-fn flush_pending(h3c: &mut h3::Connection, conn: &mut quiche::Connection, p: &mut Pending) -> bool {
+fn flush_pending(h3c: &mut h3::Connection, conn: &mut Transport, p: &mut Pending) -> bool {
     if let Some(hdrs) = &p.headers {
         let fin = p.body.is_empty();
         match h3c.send_response(conn, p.stream, hdrs, fin) {
@@ -766,30 +791,48 @@ fn flush_pending(h3c: &mut h3::Connection, conn: &mut quiche::Connection, p: &mu
             }
         }
     }
-    while p.off < p.body.len() {
-        match h3c.send_body(conn, p.stream, &p.body[p.off..], true) {
-            Ok(0) | Err(h3::Error::StreamBlocked | h3::Error::Done) => return false,
-            Ok(n) => p.off += n,
-            Err(_) => {
-                let _ = conn.stream_shutdown(p.stream, quiche::Shutdown::Write, H3_INTERNAL_ERROR);
-                return true;
-            }
+    // quiche 0.30.2 replaces `body` with the unsent suffix only on a partial
+    // write (and suppresses FIN). A full write leaves `body` intact.
+    let len = p.body.len();
+    match h3c.send_body_zc(conn, p.stream, &mut p.body, true) {
+        Ok(n) => n == len,
+        Err(h3::Error::StreamBlocked | h3::Error::Done) => false,
+        Err(_) => {
+            let _ = conn.stream_shutdown(p.stream, quiche::Shutdown::Write, H3_INTERNAL_ERROR);
+            true
         }
     }
-    true
 }
 
-/// Drain `conn.send()` into datagrams. The flag reports whether a send error closed it.
-fn flush_packets(conn: &mut quiche::Connection) -> (Vec<Out>, bool) {
-    let mut outs = Vec::new();
-    let mut out = [0u8; MAX_UDP_PAYLOAD];
-    loop {
-        match conn.send(&mut out) {
-            Ok((n, info)) => outs.push((out[..n].to_vec(), info.to)),
-            Err(quiche::Error::Done) => return (outs, false),
-            Err(_) => {
-                let _ = conn.close(false, TRANSPORT_INTERNAL_ERROR, b"send failed");
-                return (outs, true);
+/// One transmit buffer per core, shared by every connection and stateless reply.
+struct Packets<'a, S> {
+    sock: &'a S,
+    buf: Box<[u8]>,
+}
+
+impl<'a, S: DatagramSocket> Packets<'a, S> {
+    fn new(sock: &'a S) -> Self {
+        Self { sock, buf: vec![0; MAX_UDP_PAYLOAD].into_boxed_slice() }
+    }
+
+    async fn send(&self, len: usize, dst: SocketAddr) -> Result<(), SocketError> {
+        // Treat unreachable destinations as datagram loss, not socket closure.
+        match self.sock.send_to(&self.buf[..len], dst).await {
+            Err(SocketError::Closed) => Err(SocketError::Closed),
+            _ => Ok(()),
+        }
+    }
+
+    async fn flush(&mut self, conn: &mut Transport) -> Result<(), SocketError> {
+        loop {
+            // Do not advance quiche or reuse the buffer until the socket is ready.
+            match conn.send(&mut self.buf) {
+                Ok((n, info)) => self.send(n, info.to).await?,
+                Err(quiche::Error::Done) => return Ok(()),
+                Err(_) => {
+                    let _ = conn.close(false, TRANSPORT_INTERNAL_ERROR, b"send failed");
+                    return Ok(());
+                }
             }
         }
     }
@@ -908,6 +951,34 @@ mod tests {
     const PEER: &str = "127.0.0.1:50000";
     const LOCAL: &str = "127.0.0.1:4433";
 
+    #[derive(Default)]
+    struct Recorder {
+        sent: Cell<usize>,
+        last: Cell<Option<SocketAddr>>,
+        buffer: Cell<Option<*const u8>>,
+    }
+
+    impl DatagramSocket for Recorder {
+        async fn recv_from(&self, _: &mut [u8]) -> Result<(usize, SocketAddr), SocketError> {
+            unreachable!()
+        }
+
+        async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SocketError> {
+            tokio::task::yield_now().await;
+            assert!((1..=MAX_UDP_PAYLOAD).contains(&buf.len()));
+            if let Some(first) = self.buffer.replace(Some(buf.as_ptr())) {
+                assert_eq!(first, buf.as_ptr(), "all packets reuse the same storage");
+            }
+            self.sent.set(self.sent.get() + 1);
+            self.last.set(Some(dst));
+            Ok(())
+        }
+
+        fn local_ip(&self) -> core::net::IpAddr {
+            LOCAL.parse::<SocketAddr>().unwrap().ip()
+        }
+    }
+
     #[test]
     fn missing_credentials_refuse_to_start() {
         let mut console = String::new();
@@ -916,34 +987,39 @@ mod tests {
         assert!(console.contains("refusing to start"));
     }
 
-    #[test]
-    fn malformed_datagrams_are_dropped_without_state_or_reply() {
+    #[tokio::test]
+    async fn malformed_datagrams_are_dropped_without_state_or_reply() {
         let (mut s, reg) = state(4, false);
+        let sock = Recorder::default();
+        let mut packets = Packets::new(&sock);
         for junk in [&[][..], &[0xc0][..], &[0xff; 40][..], &[0x40; 3][..]] {
             let mut d = junk.to_vec();
-            assert!(s.on_datagram(&mut d, PEER.parse().unwrap(), LOCAL.parse().unwrap()).is_empty());
+            s.on_datagram(&mut d, PEER.parse().unwrap(), LOCAL.parse().unwrap(), &mut packets).await.unwrap();
         }
+        assert_eq!(sock.sent.get(), 0);
         assert!(s.conns.is_empty() && s.by_cid.is_empty());
         assert!(reg.get("quic_dropped").unwrap() >= 3);
     }
 
-    #[test]
-    fn initial_is_accepted_then_refused_at_the_limit() {
+    #[tokio::test]
+    async fn initial_is_accepted_then_refused_at_the_limit() {
         let (mut s, reg) = state(1, false);
+        let sock = Recorder::default();
+        let mut packets = Packets::new(&sock);
         let (peer, local) = (PEER.parse().unwrap(), LOCAL.parse().unwrap());
         let mut first = client_initial();
-        s.on_datagram(&mut first, peer, local);
+        s.on_datagram(&mut first, peer, local, &mut packets).await.unwrap();
         assert_eq!(s.conns.len(), 1);
         // Same client, a second connection from another address.
         let other = "127.0.0.2:50001".parse().unwrap();
         let mut second = client_initial_with(0x22);
-        let outs = s.on_datagram(&mut second, other, local);
+        s.on_datagram(&mut second, other, local, &mut packets).await.unwrap();
         assert_eq!(s.conns.len(), 1, "no state beyond the limit");
-        assert!(!outs.is_empty(), "refusal is sent");
+        assert_eq!(sock.last.get(), Some(other), "refusal is sent");
         assert_eq!(reg.get("quic_refused"), Some(1));
         s.ctl.drain();
         let mut third = client_initial_with(0x33);
-        s.on_datagram(&mut third, "127.0.0.3:1".parse().unwrap(), local);
+        s.on_datagram(&mut third, "127.0.0.3:1".parse().unwrap(), local, &mut packets).await.unwrap();
         assert_eq!(s.conns.len(), 1);
         assert_eq!(reg.get("quic_refused"), Some(2));
     }
@@ -966,12 +1042,14 @@ mod tests {
         out[..n].to_vec()
     }
 
-    #[test]
-    fn retry_is_sent_before_any_state_is_allocated() {
+    #[tokio::test]
+    async fn retry_is_sent_before_any_state_is_allocated() {
         let (mut s, reg) = state(4, true);
+        let sock = Recorder::default();
+        let mut packets = Packets::new(&sock);
         let mut d = client_initial();
-        let outs = s.on_datagram(&mut d, PEER.parse().unwrap(), LOCAL.parse().unwrap());
-        assert_eq!(outs.len(), 1);
+        s.on_datagram(&mut d, PEER.parse().unwrap(), LOCAL.parse().unwrap(), &mut packets).await.unwrap();
+        assert_eq!(sock.sent.get(), 1);
         assert!(s.conns.is_empty());
         assert_eq!(reg.get("quic_retry_sent"), Some(1));
     }

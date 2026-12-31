@@ -30,7 +30,8 @@ UEFI firmware
 - The kernel and application are one statically linked `aarch64-unknown-linux-musl` program. Syscalls go to `quack-shim` instead of a kernel, so `std`, tokio, and BoringSSL (used by quiche) work unchanged.
 - Each core runs its own tokio `current_thread` runtime and owns one ENA queue pair, its network stack, and its QUIC connections. ENA RSS steers each flow to one queue, so the packet path has no cross-core locks. The cores share only the DHCP lease and ARP replies.
 - Each queue pair has its own MSI-X vector and LPI. An idle core spins briefly, then sleeps in `wfi` until its queue's interrupt or a timer wakes it. Without a usable interrupt path the core polls instead.
-- Static content is compiled into the image as byte arrays, along with a path table.
+- smoltcp processes each validated RX frame before the driver reposts its DMA buffer. It builds TX frames directly in the NIC's storage. ENA LLQ sends small frames inline and copies only the inline prefix of larger frames. A full TX ring holds back one frame in reusable storage and pauses RX until the retry succeeds.
+- Static content is compiled into the image as byte arrays, along with a path table. HTTP/3 shares response `Bytes` with quiche's stream send queue and reuses one encrypted output buffer per server. Packet assembly, encryption and smoltcp's UDP socket buffers still move data.
 
 The design and requirements are in [`.kiro/specs/quack-unikernel`](.kiro/specs/quack-unikernel).
 
@@ -271,6 +272,7 @@ To include it in an image:
 
 ```sh
 cargo test --workspace                          # host tests, including the ENA device model
+cargo test --release -p quack-net --test packet_path  # steady-state UDP allocation check with fixed NIC slots
 . scripts/cross-env.sh && scripts/ci-checks.sh all   # dependency, ELF, clippy, and cargo-deny checks
 cargo test -p xtask --test qemu_smoke -- --nocapture
 ```

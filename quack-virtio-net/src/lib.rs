@@ -10,7 +10,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 use quack_ena::DmaBuf;
-use quack_net::{NetDevice, TxFull};
+use quack_net::{NetDevice, Receive, TxFull};
 
 const PCI_CAP_PTR: u16 = 0x34;
 const PCI_CAP_VENDOR: u32 = 0x09;
@@ -318,8 +318,15 @@ impl<H: PciHal> NetDevice for VirtioNet<H> {
     fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull> {
         // A frame that can never fit is dropped rather than reported as `TxFull`, which would
         // make the stack retry it forever.
-        if frame.len() + NET_HDR_LEN > BUF_LEN {
+        if frame.len() > BUF_LEN - NET_HDR_LEN {
             return Ok(());
+        }
+        self.try_send_with(frame.len(), &mut |out| out.copy_from_slice(frame))
+    }
+
+    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+        if len > BUF_LEN - NET_HDR_LEN {
+            return Err(TxFull);
         }
         if self.tx_free == 0 {
             self.reclaim_tx();
@@ -328,25 +335,27 @@ impl<H: PciHal> NetDevice for VirtioNet<H> {
             return Err(TxFull);
         }
         let id = self.tx_free.trailing_zeros() as u16;
-        self.tx_free &= !(1 << id);
         let buf = self.tx.buf_ptr(id);
         // SAFETY: `buf` points at a `BUF_LEN` byte buffer owned by this descriptor, which is
-        // free so the device is not reading it; the length check above bounds the copy.
+        // free so the device is not reading it; the length check above bounds the slice.
         unsafe {
             core::ptr::write_bytes(buf, 0, NET_HDR_LEN);
-            core::ptr::copy_nonoverlapping(frame.as_ptr(), buf.add(NET_HDR_LEN), frame.len());
+            fill(core::slice::from_raw_parts_mut(buf.add(NET_HDR_LEN), len));
         }
-        self.tx.write_desc(id, (frame.len() + NET_HDR_LEN) as u32, 0);
+        self.tx_free &= !(1 << id);
+        self.tx.write_desc(id, (len + NET_HDR_LEN) as u32, 0);
         self.tx.push_avail(&self.hal, id);
         self.tx.kick(&self.hal);
         Ok(())
     }
 
-    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
+    fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
         let mut n = 0;
         while n < budget {
             let Some((id, len)) = self.rx.pop_used(&self.hal) else { break };
+            n += 1;
             let len = (len as usize).min(BUF_LEN);
+            let mut more = true;
             if len > NET_HDR_LEN {
                 // SAFETY: the device finished writing this buffer (it is in the used ring)
                 // and `len <= BUF_LEN`.
@@ -356,10 +365,12 @@ impl<H: PciHal> NetDevice for VirtioNet<H> {
                         len - NET_HDR_LEN,
                     )
                 };
-                sink(frame);
-                n += 1;
+                more = sink(frame, &mut |size, fill| self.try_send_with(size, fill));
             }
             self.rx.push_avail(&self.hal, id);
+            if !more {
+                break;
+            }
         }
         if n > 0 {
             self.rx.kick(&self.hal);

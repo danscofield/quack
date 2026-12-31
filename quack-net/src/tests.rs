@@ -265,6 +265,22 @@ fn icmp_echo_request_is_answered_with_same_payload() {
 }
 
 #[test]
+fn icmp_port_unreachable_does_not_expose_previous_tx_slot_bytes() {
+    let mut s = stack();
+    s.device_mut().inject(arp_request());
+    s.device_mut().inject(udp_frame(9999, b"closed"));
+    run(&mut s, 0);
+    let frames = s.device_mut().take_tx();
+    let reply = frames.iter().find(|f| f[12..14] == [0x08, 0]).expect("IPv4 reply");
+    let ip = Ipv4Packet::new_checked(&reply[14..]).unwrap();
+    assert_eq!(ip.next_header(), IpProtocol::Icmp);
+    let icmp = Icmpv4Packet::new_checked(ip.payload()).unwrap();
+    assert!(icmp.verify_checksum());
+    assert_eq!(&ip.payload()[..2], &[3, 3]); // Destination unreachable: port
+    assert_eq!(&ip.payload()[4..8], &[0; 4]); // Reserved, even on a dirty slot
+}
+
+#[test]
 fn udp_is_delivered_only_to_the_bound_port() {
     let mut s = stack();
     let h = s.udp_bind(4433).unwrap();
@@ -382,6 +398,36 @@ fn dhcp_failures_are_logged_with_exponential_backoff() {
     assert!(s.ipv4_addr().is_none());
     // A DHCPDISCOVER went out as a broadcast.
     assert!(!s.device_mut().take_tx().is_empty());
+}
+
+#[test]
+fn tx_stall_during_ingress_keeps_the_next_rx_frame_on_the_ring() {
+    let mut s = stack();
+    s.device_mut().inject(arp_request());
+    run(&mut s, 0);
+    s.device_mut().take_tx();
+    s.device_mut().set_tx_capacity(Some(0));
+    for seq in 1..=3 {
+        s.device_mut().inject(echo_frame(123, seq, b"stalled"));
+    }
+    run(&mut s, 1);
+    assert!(s.tx_blocked());
+    assert_eq!(s.device().rx_len(), 2);
+    run(&mut s, 2);
+    assert_eq!(s.device().rx_len(), 2);
+    s.device_mut().set_tx_capacity(None);
+    run(&mut s, 3);
+    assert_eq!(s.counters().tx_stalled, 1);
+    assert!(!s.tx_blocked());
+    let replies = s.device_mut().take_tx();
+    assert_eq!(replies.len(), 3);
+    for (seq, reply) in (1..=3).zip(replies) {
+        let ip = Ipv4Packet::new_checked(&reply[14..]).unwrap();
+        assert!(ip.verify_checksum());
+        let echo = Icmpv4Packet::new_checked(ip.payload()).unwrap();
+        assert!(echo.verify_checksum());
+        assert_eq!(echo.echo_seq_no(), seq);
+    }
 }
 
 #[test]
