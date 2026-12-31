@@ -68,6 +68,7 @@ pub fn decode(ret: u64) -> Result<u32, PsciError> {
 /// `func` and arguments must form a valid PSCI call for the platform, and the
 /// conduit must match the firmware (from the FADT).
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
+#[must_use]
 pub unsafe fn call(conduit: Conduit, func: u32, a1: u64, a2: u64, a3: u64) -> u64 {
     let mut x0 = u64::from(func);
     // SAFETY: the SMCCC conduit instruction; the callee preserves x4..x30 and

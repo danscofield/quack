@@ -1,4 +1,4 @@
-//! Platform bring-up: ACPI discovery, PCI enumeration, GICv3, the architectural
+//! Platform bring-up: ACPI discovery, PCI enumeration, `GICv3`, the architectural
 //! timer, PSCI, and power-button shutdown. Bare-metal target only.
 //!
 //! [`init`] runs once on the boot core after `mm::init`. MMIO is mapped with
@@ -91,7 +91,7 @@ fn map_or_die(start: u64, len: u64, what: &str) {
 /// Discovers ACPI devices, maps and programs the GIC and timer, enumerates
 /// PCI, and records the PSCI conduit. Interrupts remain masked.
 ///
-/// Halts with a console message when MADT lacks a GICv3, or when no
+/// Halts with a console message when MADT lacks a `GICv3`, or when no
 /// redistributor matches the boot core.
 ///
 /// # Safety
@@ -149,6 +149,7 @@ pub unsafe fn init(boot_info: &BootInfo) {
 /// Sets memory space and bus master enable in the command register of a PCI function.
 ///
 /// Returns false when no ECAM window covers `bus`.
+#[must_use]
 pub fn pci_enable(bus: u8, dev: u8, func: u8) -> bool {
     const CMD: u16 = 0x04;
     const MEM_AND_MASTER: u32 = 0b110;
@@ -303,7 +304,7 @@ pub fn system_off() -> ! {
     if let Some(c) = state().and_then(|s| s.conduit) {
         crate::kprintln!("shutdown: powering off");
         // SAFETY: SYSTEM_OFF takes no arguments; the conduit came from the FADT.
-        unsafe { psci::call(c, psci::SYSTEM_OFF, 0, 0, 0) };
+        let _ = unsafe { psci::call(c, psci::SYSTEM_OFF, 0, 0, 0) };
     }
     halt()
 }

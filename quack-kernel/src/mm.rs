@@ -91,14 +91,14 @@ const MAX_FW_TABLES: usize = 1024;
 
 /// Records the physical page of every translation table reachable from `TTBR0_EL1` (the
 /// firmware's tables at kernel entry) into `out`. Returns the number recorded. Assumes the
-/// 4 KiB granule UEFI requires on AArch64, and that the tables are identity mapped.
+/// 4 KiB granule UEFI requires on `AArch64`, and that the tables are identity mapped.
 fn firmware_table_pages(out: &mut [u64]) -> usize {
+    const ADDR: u64 = 0x0000_FFFF_FFFF_F000;
     let (ttbr, tcr): (u64, u64);
     // SAFETY: reading translation registers has no side effects.
     unsafe {
         asm!("mrs {}, ttbr0_el1", "mrs {}, tcr_el1", out(reg) ttbr, out(reg) tcr, options(nomem, nostack, preserves_flags));
     }
-    const ADDR: u64 = 0x0000_FFFF_FFFF_F000;
     let va_bits = 64 - (tcr & 0x3f);
     let levels = (va_bits.saturating_sub(12)).div_ceil(9).clamp(1, 4);
     // Breadth-first walk, using `out` as the queue and `level` for each entry's level.
@@ -236,7 +236,7 @@ pub unsafe fn init(boot_info: &'static BootInfo, uart: Option<&SpcrUart>) {
     }
     // SAFETY: the regions are usable RAM, now mapped RW, and not otherwise used: the
     // firmware tables in them were abandoned by `install`.
-    if unsafe { HEAP.init(&mut heap_regions[..n_heap]) }.is_err() {
+    if unsafe { HEAP.init(&heap_regions[..n_heap]) }.is_err() {
         fatal(format_args!("heap initialization failed"));
     }
     std::alloc::set_alloc_error_hook(alloc_error);

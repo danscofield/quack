@@ -1,4 +1,4 @@
-//! AArch64 entry, exception vectors, and core bring-up. Bare-metal target only.
+//! `AArch64` entry, exception vectors, and core bring-up. Bare-metal target only.
 
 use crate::banner::{ticks_to_micros, write_banner};
 use crate::console::CONSOLE;
