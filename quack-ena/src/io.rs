@@ -27,6 +27,13 @@ pub const TX_PHASE: u32 = 1 << 24;
 pub const TX_FIRST: u32 = 1 << 26;
 pub const TX_LAST: u32 = 1 << 27;
 pub const TX_COMP_REQ: u32 = 1 << 28;
+// `TxMetaDesc::len_ctrl` (`ena_eth_io_tx_meta_desc`).
+/// Offset fields in `word2` are valid (and MSS high bits).
+pub const TX_META_EXT_VALID: u32 = 1 << 14;
+/// Extended metadata descriptor.
+pub const TX_META_ETH_META_TYPE: u32 = 1 << 20;
+/// Store the extended metadata in the queue cache.
+pub const TX_META_STORE: u32 = 1 << 21;
 // `TxDesc::meta_ctrl`.
 pub const TX_L3_PROTO_IDX_MASK: u32 = 0xf;
 pub const TX_DF: u32 = 1 << 4;
@@ -164,6 +171,44 @@ pub struct TxMetaDesc {
     pub reserved: u32,
 }
 wire_struct!(TxMetaDesc, 16);
+
+impl TxMetaDesc {
+    /// The metadata descriptor `ena_com_create_meta` builds for a packet without offloads (MSS,
+    /// header lengths and offsets all zero): extended, valid, stored, first in the transaction,
+    /// carrying the ring phase. Linux sends one before every packet when `DISABLE_META_CACHING`
+    /// is enabled.
+    #[must_use]
+    pub const fn new(phase: bool) -> Self {
+        let mut len_ctrl = TX_META_DESC
+            | TX_META_EXT_VALID
+            | TX_META_ETH_META_TYPE
+            | TX_META_STORE
+            | TX_FIRST;
+        if phase {
+            len_ctrl |= TX_PHASE;
+        }
+        Self {
+            len_ctrl,
+            word1: 0,
+            word2: 0,
+            reserved: 0,
+        }
+    }
+
+    /// True if the descriptor has the layout [`TxMetaDesc::new`] builds, with any phase.
+    #[must_use]
+    pub const fn is_plain_meta(&self) -> bool {
+        self.len_ctrl & !TX_PHASE == Self::new(false).len_ctrl
+            && self.word1 == 0
+            && self.word2 == 0
+    }
+
+    /// Phase bit.
+    #[must_use]
+    pub const fn phase(&self) -> bool {
+        self.len_ctrl & TX_PHASE != 0
+    }
+}
 
 /// Transmit completion (`ena_eth_io_tx_cdesc`). Bit 0 of `flags` is the phase.
 #[repr(C)]

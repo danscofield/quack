@@ -62,6 +62,19 @@ pub trait Hal {
             self.mmio_write32(bar, off + i * 4, u32::from_le_bytes(w));
         }
     }
+    /// 32-bit read of the ENA function's PCI configuration space at byte offset `off` (a multiple
+    /// of 4, below 4096). The default reports no configuration space (all ones), which makes the
+    /// driver skip MSI-X setup.
+    fn pci_config_read32(&self, _off: u16) -> u32 {
+        u32::MAX
+    }
+    /// 32-bit write to the ENA function's PCI configuration space.
+    fn pci_config_write32(&self, _off: u16, _v: u32) {}
+    /// Size in bytes of the mapped memory BAR `bar` (0 to 5), 0 when it is absent or unmapped.
+    /// The driver checks that the MSI-X table and PBA fit inside the BAR before touching them.
+    fn bar_size(&self, _bar: u8) -> u64 {
+        0
+    }
     /// Allocate zeroed, physically contiguous DMA memory.
     fn dma_alloc(&self, len: usize, align: usize) -> DmaBuf;
     /// Monotonic clock.

@@ -25,6 +25,8 @@ bench = false
 qemu = ["dep:quack-virtio-net", "quack-virtio-net/qemu"]
 # Debug-only fault triggers in the kernel (see `quack_kernel::inject`).
 fault-inject = ["quack-kernel/fault-inject"]
+# Debug-only: ENA bring-up probe matrix (see `quack_ena` feature `ena-probe`).
+ena-probe = ["quack-kernel/ena-probe"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false }
