@@ -10,7 +10,7 @@
 //!
 //! [`init_libc`] runs musl's process initialization (`__init_libc`) once, as `_start`
 //! would, with an empty environment and a synthetic auxiliary vector. musl reads the page
-//! size (malloc), `AT_RANDOM` (stack protector), and `AT_HWCAP` (BoringSSL and `std`
+//! size (malloc), `AT_RANDOM` (stack protector), and `AT_HWCAP` (`BoringSSL` and `std`
 //! feature detection) from it, and looks up the vDSO through it. `AT_PHDR` names a synthetic
 //! program header table ([`quack_shim::phdr`]) so libunwind finds `.eh_frame_hdr` through
 //! musl's `dl_iterate_phdr`; without it a panic cannot unwind. It then marks the process
@@ -148,7 +148,7 @@ pub fn init_libc() {
     *start = [
         0, // envp terminator
         AT_PAGESZ,
-        quack_mem::page_table::PAGE_SIZE as usize,
+        usize::try_from(quack_mem::page_table::PAGE_SIZE).unwrap_or(4096),
         AT_HWCAP,
         hwcap_from_isar0(isar0),
         AT_RANDOM,
@@ -227,7 +227,12 @@ fn install_tsd(desc: *mut u8) {
     if tsd.is_null() {
         fatal("out of memory for thread-specific data");
     }
+    // The block is aligned to at least 16 bytes, and `prefix - MUSL_PTHREAD_SIZE` and
+    // `MUSL_PTHREAD_TSD` are multiples of 8, so the field is pointer aligned.
+    #[allow(clippy::cast_ptr_alignment)]
     // SAFETY: `desc` is this core's musl descriptor (`MUSL_PTHREAD_SIZE` bytes, pointer
-    // aligned), and `tsd` is a zeroed, leaked array of `PTHREAD_KEYS_MAX` pointers.
-    unsafe { desc.add(MUSL_PTHREAD_TSD).cast::<*mut u8>().write(tsd) };
+    // aligned, see above), and `tsd` is a zeroed, leaked array of `PTHREAD_KEYS_MAX` pointers.
+    unsafe {
+        desc.add(MUSL_PTHREAD_TSD).cast::<*mut u8>().write(tsd);
+    }
 }
