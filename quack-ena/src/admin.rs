@@ -95,21 +95,63 @@ pub const LLQ_NUM_DESCS_BEFORE_HEADER_2: u16 = 2;
 pub const LLQ_NUM_DESCS_BEFORE_HEADER_4: u16 = 4;
 pub const LLQ_NUM_DESCS_BEFORE_HEADER_8: u16 = 8;
 /// LLQ descriptor stride control (`ena_admin_llq_stride_ctrl`), bitmask values.
+/// `ena_admin_accel_mode_feat` as flag bits of `accel_mode` (supported on GET, enabled on SET):
+/// every packet carries a metadata descriptor / at most one burst of bytes between doorbells.
+pub const LLQ_ACCEL_DISABLE_META_CACHING: u16 = 1 << 0;
+pub const LLQ_ACCEL_LIMIT_TX_BURST: u16 = 1 << 1;
 pub const LLQ_SINGLE_DESC_PER_ENTRY: u16 = 1;
 pub const LLQ_MULTIPLE_DESCS_PER_ENTRY: u16 = 2;
 
 /// SQ direction (`ena_admin_sq_direction`), stored in `sq_identity[7:5]`.
 /// `ena_admin_os_type` values for `HostInfo::os_type`.
+pub const OS_TYPE_LINUX: u32 = 1;
 pub const OS_TYPE_DPDK: u32 = 3;
 pub const OS_TYPE_GROUPS_NUM: u32 = 6;
+/// `HostInfo::driver_supported_features` bits (`ENA_ADMIN_HOST_INFO_*_MASK`).
+pub const HOST_INFO_RX_OFFSET: u32 = 1 << 1;
+pub const HOST_INFO_INTERRUPT_MODERATION: u32 = 1 << 2;
+pub const HOST_INFO_RX_BUF_MIRRORING: u32 = 1 << 3;
+pub const HOST_INFO_RSS_CONFIGURABLE_FUNCTION_KEY: u32 = 1 << 4;
+pub const HOST_INFO_RX_PAGE_REUSE: u32 = 1 << 6;
+pub const HOST_INFO_TX_IPV6_CSUM_OFFLOAD: u32 = 1 << 7;
+pub const HOST_INFO_PHC: u32 = 1 << 8;
+pub const HOST_INFO_DEBUG_AREA_EXT: u32 = 1 << 9;
+/// `driver_supported_features` the Linux 3.0.0 driver declares (`ena_config_host_info`), 0x3de,
+/// sent by quack as its default host info. A declared bit tells the device the host copes with
+/// the capability if the device uses it; none of them makes quack do anything extra:
+/// - `RX_OFFSET`: honoured, the rx path reads the completion's buffer offset.
+/// - `RSS_CONFIGURABLE_FUNCTION_KEY`: honoured, `configure_rss_hash` programs function and key.
+/// - `INTERRUPT_MODERATION`: quack never reads or sets `INTERRUPT_MODERATION` (feature 20, which
+///   c7g advertises once this bit is declared) and writes no CQ interrupt unmask register, so the
+///   device never moderates anything quack would see. Completions are polled by phase bit.
+/// - `RX_BUF_MIRRORING`, `RX_PAGE_REUSE`: Linux rx buffer management hints. They have no admin
+///   command in the 3.0.0 sources (nothing but the declaration), and quack posts plain rx
+///   buffers either way.
+/// - `TX_IPV6_CSUM_OFFLOAD`: only matters when a tx metadata descriptor requests checksum
+///   offload. Quack sends no offload requests (the LLQ meta descriptor is plain).
+/// - `PHC`: enables the `PHC_CONFIG` feature and PHC register block. Quack never configures it.
+/// - `DEBUG_AREA_EXT`: only matters with a host debug area; quack registers none
+///   (`debug_ba` 0, size 0).
+pub const HOST_INFO_FEATURES_LINUX: u32 = HOST_INFO_RX_OFFSET
+    | HOST_INFO_INTERRUPT_MODERATION
+    | HOST_INFO_RX_BUF_MIRRORING
+    | HOST_INFO_RSS_CONFIGURABLE_FUNCTION_KEY
+    | HOST_INFO_RX_PAGE_REUSE
+    | HOST_INFO_TX_IPV6_CSUM_OFFLOAD
+    | HOST_INFO_PHC
+    | HOST_INFO_DEBUG_AREA_EXT;
 
 pub const SQ_DIRECTION_TX: u8 = 1;
 pub const SQ_DIRECTION_RX: u8 = 2;
 pub const SQ_DIRECTION_SHIFT: u8 = 5;
 
-/// RSS hash functions (`ena_admin_hash_functions`), used as bitmask values.
+/// RSS hash functions (`ena_admin_hash_functions`), enum values. In `supported_func` and
+/// `selected_func` function `f` is bit `f` (Linux `BIT(rss->hash_func)` and `1 << rss->hash_func`).
 pub const HASH_TOEPLITZ: u32 = 1;
 pub const HASH_CRC32: u32 = 2;
+/// Size of `ena_admin_feature_rss_flow_hash_control`, the key buffer of the hash function feature:
+/// `key_parts`, a reserved word and ten key words.
+pub const RSS_HASH_KEY_LEN: usize = 48;
 pub const RSS_FEATURE_VERSION_1: u8 = 1;
 /// Number of 32-bit parts in the RSS key.
 pub const RSS_KEY_PARTS: usize = 10;
@@ -135,6 +177,7 @@ pub const CAPS_CDESC_MBZ: u32 = 4;
 
 // Flag bits in `AqCommonDesc::flags`.
 pub const AQ_FLAG_PHASE: u8 = 1 << 0;
+/// Not set by Linux, FreeBSD or DPDK on any feature command; use only `AQ_FLAG_CTRL_DATA_INDIRECT`.
 pub const AQ_FLAG_CTRL_DATA: u8 = 1 << 1;
 pub const AQ_FLAG_CTRL_DATA_INDIRECT: u8 = 1 << 2;
 /// `AqCommonDesc::command_id` is 12 bits.
@@ -456,9 +499,9 @@ wire_struct!(AenqFeatureDesc, 8);
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RssHashFunction {
-    /// Bitmask of `HASH_*`.
+    /// Bitmask: bit `HASH_*` is set for each supported function.
     pub supported_func: u32,
-    /// Bitmask of `HASH_*`.
+    /// Bitmask: `1 << HASH_*` for the selected function.
     pub selected_func: u32,
     pub init_val: u32,
 }

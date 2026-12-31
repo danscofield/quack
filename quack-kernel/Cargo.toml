@@ -10,6 +10,8 @@ workspace = true
 [features]
 # Debug-only: crash the image on purpose (see `inject`). Never enable in production.
 fault-inject = []
+# Debug-only: retry ENA bring-up with other driver behaviours after a CREATE_CQ failure (c7g investigation).
+ena-probe = ["quack-ena/ena-probe"]
 
 [dependencies]
 # Shares `BootInfo` without pulling in the `uefi` crate.

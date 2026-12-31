@@ -24,6 +24,7 @@ use crate::admin::{
 use crate::diag::{DevSts, Mac, ena_log, feature_name, opcode_name, status_name};
 use crate::hal::{DmaBuf, Hal};
 use crate::io::{RX_CDESC_BASE_SIZE, RX_DESC_SIZE, TX_CDESC_SIZE, TX_DESC_SIZE};
+use crate::msix::{Msix, MsixInfo};
 use crate::queue::{EnaCounters, QueueIo, QueuePair};
 use crate::regs::{self, BAR_REGS, Caps, ResetReason};
 use crate::wire::Wire;
@@ -45,10 +46,32 @@ const DEFAULT_ADMIN_TIMEOUT: Duration = Duration::from_secs(3);
 const CAPS_TIMEOUT_UNIT: Duration = Duration::from_millis(100);
 /// Size of the host information page.
 const HOST_INFO_PAGE: usize = 4096;
+// Host information sent in `SET_FEATURE(HOST_ATTR_CONFIG)`: what the Linux 3.0.0 driver sends
+// (`ena_config_host_info`, `kernel/linux/ena/ena_netdev.c`; layout and feature bits in
+// `ena_admin_defs.h` `struct ena_admin_host_info`). Run 5 of the ena-c7g-create-cq spec: on
+// c7g.xlarge every `CREATE_CQ` failed with status 6 while the host info said DPDK, "quack" and
+// features 0x12, and every bring-up that sent exactly this host info created all queues, whatever
+// the other probe knobs were. Which field the device checks is not isolated, so all of them are
+// kept together as the one default.
+#[cfg(test)]
+std::thread_local! {
+    /// Send the pre-Run 5 DPDK-style host info instead of the default. Per test thread.
+    static LEGACY_HOST_INFO: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+/// `utsname()->release` as Linux sends it in `os_dist_str` (an Amazon Linux 2023 kernel).
+const HOST_OS_DIST_STR: &[u8] = b"6.1.102-108.177.amzn2023.aarch64";
+/// `utsname()->version`, sent in `kernel_ver_str` (32 bytes, 30 used).
+const HOST_KERNEL_VER_STR: &[u8] = b"#1 SMP Tue Oct  1 12:00:00 UTC";
+/// `LINUX_VERSION_CODE` for 6.1.102 (`6 << 16 | 1 << 8 | 102`).
+const HOST_KERNEL_VER: u32 = 0x0006_0166;
+/// `driver_version`: 3.0.0 (`DRV_MODULE_GEN_*`) with module type `'g'` in bits 31:24.
+const HOST_DRIVER_VERSION: u32 = 3 | (b'g' as u32) << 24;
 /// Completion queue entry size in 32-bit words for an SQ `direction`: the size of that
-/// direction's completion descriptor, as `ena_com_create_io_cq` in Linux and DPDK computes it
-/// (2 for tx, 4 for rx). The admin header comment lists only 4 and 8. On a Graviton instance,
-/// a tx SQ bound to a 4-word CQ was rejected with status 6.
+/// direction's completion descriptor, as `ena_com_init_io_cq` in Linux, FreeBSD and DPDK computes
+/// it (2 for tx, 4 for rx, without extended completions). The admin header comment lists only 4
+/// and 8. On t4g, a tx SQ bound to a 4-word CQ was rejected with status 6. On c7g the entry size
+/// was not the cause of the `CREATE_CQ` rejection: with host attributes registered late, 2- and
+/// 4-word tx CQs were both rejected (see the host info constants).
 const fn cq_entry_words(direction: u8) -> u8 {
     if direction == admin::SQ_DIRECTION_TX {
         (TX_CDESC_SIZE / 4) as u8
@@ -56,7 +79,10 @@ const fn cq_entry_words(direction: u8) -> u8 {
         (RX_CDESC_BASE_SIZE / 4) as u8
     }
 }
-/// `msix_vector` for a CQ with no interrupt vector (DPDK passes -1 for polled queues).
+/// `msix_vector` for a CQ when the function has no usable MSI-X capability. DPDK passes -1 for
+/// its polled tx queues, with the interrupt-mode bit still set. On c7g, with MSI-X disabled,
+/// clearing that bit or sending vector 0 or 1 instead did not change the status 6 rejection. With
+/// MSI-X enabled, CQs carry a real vector (see `msix`).
 const NO_MSIX_VECTOR: u32 = u32::MAX;
 /// Largest number of queue pairs the driver will create.
 pub const MAX_QUEUE_PAIRS: usize = 32;
@@ -135,6 +161,11 @@ pub struct LlqSettings {
     pub max_queues: u32,
     /// Maximum LLQ depth in entries.
     pub max_depth: u32,
+    /// `DISABLE_META_CACHING` is enabled: every packet carries its own metadata descriptor.
+    pub disable_meta_caching: bool,
+    /// `LIMIT_TX_BURST` is enabled: at most this many entries may be written between two SQ
+    /// doorbells. Zero means no limit.
+    pub max_entries_in_tx_burst: u16,
 }
 
 /// Device attributes read during `Features` (Requirement 4.4).
@@ -269,7 +300,7 @@ fn dma_write<T: Wire>(buf: &DmaBuf, v: &T) {
 }
 
 #[derive(Debug)]
-struct AdminQueue {
+pub(crate) struct AdminQueue {
     aq: DmaBuf,
     acq: DmaBuf,
     /// Kept allocated for the device; AENQ events are not consumed in poll mode.
@@ -279,6 +310,8 @@ struct AdminQueue {
     acq_head: u32,
     next_id: u16,
     timeout: Duration,
+    /// Opcode and status of the last command the device completed with an error.
+    failed: Option<(u8, u8)>,
 }
 
 impl AdminQueue {
@@ -329,7 +362,7 @@ impl AdminQueue {
             let lc = last.common();
             ena_log!(
                 hal,
-                "admin {} (opcode {op}) id {id} timed out after {} ms: ACQ slot {cslot} phase {} \
+                "admin {} (opcode {op}, command id {id}) timed out after {} ms: ACQ slot {cslot} phase {} \
                  (want {}), command {:#x}, status {}, AQ tail {}, DEV_STS {}",
                 opcode_name(op),
                 ms_since(hal, start),
@@ -349,16 +382,17 @@ impl AdminQueue {
             // protocol violation.
             ena_log!(
                 hal,
-                "admin {} (opcode {op}) id {id}: completion carries command id {:#x}",
+                "admin {} (opcode {op}, command id {id}): completion carries {:#x}",
                 opcode_name(op),
                 common.command & admin::COMMAND_ID_MASK,
             );
             return Err(CmdError::Status(admin::status::UNKNOWN_ERROR));
         }
         if common.status != admin::status::SUCCESS {
+            self.failed = Some((op, common.status));
             ena_log!(
                 hal,
-                "admin {} (opcode {op}) id {id} failed: status {} ({}), extended status {:#x}",
+                "admin {} (opcode {op}, command id {id}) failed: status {} ({}), extended status {:#x}",
                 opcode_name(op),
                 common.status,
                 status_name(common.status),
@@ -375,15 +409,19 @@ impl AdminQueue {
         version: u8,
         ctrl: Option<(&DmaBuf, usize)>,
     ) -> FeatCmdHeader {
-        let (flags, control_buffer) = match ctrl {
+        // Linux (`ena_com_get_feature_ex`, `ena_com_set_hash_function`, ...), FreeBSD and DPDK mark
+        // a control buffer with `CTRL_DATA_INDIRECT` alone (bit 2; they never set `CTRL_DATA`,
+        // bit 1) and leave `select` at 0. Commands without a buffer keep `select` = current.
+        let (flags, select, control_buffer) = match ctrl {
             Some((buf, len)) => (
-                admin::AQ_FLAG_CTRL_DATA | admin::AQ_FLAG_CTRL_DATA_INDIRECT,
+                admin::AQ_FLAG_CTRL_DATA_INDIRECT,
+                0,
                 CtrlBuffInfo {
                     length: len as u32,
                     address: MemAddr::new(buf.phys),
                 },
             ),
-            None => (0, CtrlBuffInfo::zeroed()),
+            None => (0, admin::FEAT_SELECT_CURRENT, CtrlBuffInfo::zeroed()),
         };
         FeatCmdHeader {
             aq_common_descriptor: AqCommonDesc {
@@ -393,7 +431,7 @@ impl AdminQueue {
             },
             control_buffer,
             feat_common: FeatCommon {
-                flags: admin::FEAT_SELECT_CURRENT,
+                flags: select,
                 feature_id: id,
                 feature_version: version,
                 reserved8: 0,
@@ -407,9 +445,20 @@ impl AdminQueue {
         id: u8,
         version: u8,
     ) -> Result<T, CmdError> {
-        let hdr = Self::feature_header(opcode::GET_FEATURE, id, version, None);
+        self.get_feature_ctrl(hal, id, version, None)
+    }
+
+    /// `GET_FEATURE` with an optional indirect control buffer the device fills in.
+    fn get_feature_ctrl<H: Hal, T: Wire>(
+        &mut self,
+        hal: &H,
+        id: u8,
+        version: u8,
+        ctrl: Option<(&DmaBuf, usize)>,
+    ) -> Result<T, CmdError> {
+        let hdr = Self::feature_header(opcode::GET_FEATURE, id, version, ctrl);
         let c = self.execute(hal, AqEntry::new(&hdr)).inspect_err(|_| {
-            ena_log!(hal, "  (GET_FEATURE {} id {id} version {version})", feature_name(id));
+            ena_log!(hal, "  (GET_FEATURE {}, feature id {id}, version {version})", feature_name(id));
         })?;
         Ok(c.body::<T>())
     }
@@ -421,10 +470,21 @@ impl AdminQueue {
         payload: &T,
         ctrl: Option<(&DmaBuf, usize)>,
     ) -> Result<(), CmdError> {
-        let hdr = Self::feature_header(opcode::SET_FEATURE, id, 0, ctrl);
+        self.set_feature_versioned(hal, id, 0, payload, ctrl)
+    }
+
+    fn set_feature_versioned<H: Hal, T: Wire>(
+        &mut self,
+        hal: &H,
+        id: u8,
+        version: u8,
+        payload: &T,
+        ctrl: Option<(&DmaBuf, usize)>,
+    ) -> Result<(), CmdError> {
+        let hdr = Self::feature_header(opcode::SET_FEATURE, id, version, ctrl);
         let e = AqEntry::new(&hdr).with_feature_payload(payload);
         self.execute(hal, e).map(|_| ()).inspect_err(|_| {
-            ena_log!(hal, "  (SET_FEATURE {} id {id})", feature_name(id));
+            ena_log!(hal, "  (SET_FEATURE {}, feature id {id})", feature_name(id));
         })
     }
 }
@@ -443,6 +503,55 @@ pub struct EnaDevice<H: Hal> {
     queues: Vec<QueuePairInfo>,
     rss: Option<RssInfo>,
     io: Vec<QueueIo>,
+    msix: Option<Msix>,
+}
+
+/// Everything a bring-up produces besides the admin queue and the platform handle.
+pub(crate) struct Configured {
+    attrs: DeviceAttributes,
+    limits: QueueLimits,
+    llq: Option<LlqSettings>,
+    queues: Vec<QueuePairInfo>,
+    rss: Option<RssInfo>,
+    io: Vec<QueueIo>,
+    msix: Option<Msix>,
+}
+
+/// Behaviours of the c7g handshake that tests turn off one at a time.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Switches {
+    /// Enable MSI-X and pass vectors in `CREATE_CQ`.
+    pub msix: bool,
+    /// Enable the LLQ accel flags (`DISABLE_META_CACHING`, `LIMIT_TX_BURST`) the device offers.
+    pub llq_accel: bool,
+}
+
+/// Driver behaviours the `ena-probe` matrix switches on, each taken from the Linux driver. All
+/// off is the normal bring-up: nothing outside the `ena-probe` feature ever sets one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct Knobs {
+    /// Unmask the MSI-X table entries of the admin vector and the I/O vectors before the queues
+    /// exist, as Linux does by requesting the IRQs first. The messages still go to the sink page.
+    pub unmask: bool,
+    /// Linux ring sizes: tx 512 with 256 B LLQ entries (else 1024), rx 1024, CQs the same size.
+    pub depth: bool,
+    /// `GET_FEATURE(LLQ)` with feature version 2, as Linux asks.
+    pub llqv2: bool,
+    /// The read-only `GET_FEATURE` calls Linux makes and quack skips: stateless offload, hardware
+    /// hints and interrupt moderation.
+    pub gets: bool,
+    /// LLQ entries of 128 B instead of the recommended 256 B.
+    pub entry128: bool,
+}
+
+impl Default for Switches {
+    fn default() -> Self {
+        Self {
+            msix: true,
+            llq_accel: true,
+        }
+    }
 }
 
 impl<H: Hal> EnaDevice<H> {
@@ -462,6 +571,20 @@ impl<H: Hal> EnaDevice<H> {
     /// - `DeviceError { step, status }` if the device rejects a required command.
     /// - `Unsupported` if the device lacks something the driver needs.
     pub fn probe_with(hal: H, pci: PciFunction, cfg: EnaConfig) -> Result<Self, EnaError> {
+        Self::probe_inner(hal, pci, cfg, Switches::default())
+    }
+
+    /// [`EnaDevice::probe_with`] with the c7g-related behaviours switchable, so tests can show
+    /// that a device that demands them rejects the driver without them.
+    ///
+    /// With the `ena-probe` feature, a `CREATE_CQ` failure triggers the retry matrix of
+    /// `crate::probe` instead of failing at once.
+    fn probe_inner(
+        hal: H,
+        pci: PciFunction,
+        cfg: EnaConfig,
+        switches: Switches,
+    ) -> Result<Self, EnaError> {
         if !pci.is_ena() {
             return Err(EnaError::NoDevice);
         }
@@ -475,32 +598,134 @@ impl<H: Hal> EnaDevice<H> {
             pci.device_id,
             if pci.has_llq_bar { "mapped" } else { "absent" },
         );
-        step_probe(&hal)?;
-        let caps = step_reset(&hal)?;
-        let mut admin = step_admin_queue(&hal, caps)?;
-        let (attrs, limits) = step_features(&hal, &mut admin, pci, &cfg)?;
+        #[cfg(feature = "ena-probe")]
+        {
+            crate::probe::run(hal, pci, cfg, switches)
+        }
+        #[cfg(not(feature = "ena-probe"))]
+        {
+            step_probe(&hal)?;
+            let caps = step_reset(&hal)?;
+            let (admin, c) =
+                Self::setup(&hal, pci, &cfg, switches, Knobs::default(), caps, &mut None)?;
+            Ok(Self::assemble(hal, pci, admin, c))
+        }
+    }
+
+    /// Everything after the reset: admin queue, features, LLQ, MSI-X, RSS, queues. `failed`
+    /// receives the opcode and status of the command the device rejected, if that was the
+    /// failure.
+    pub(crate) fn setup(
+        hal: &H,
+        pci: PciFunction,
+        cfg: &EnaConfig,
+        switches: Switches,
+        knobs: Knobs,
+        caps: Caps,
+        failed: &mut Option<(u8, u8)>,
+    ) -> Result<(AdminQueue, Configured), EnaError> {
+        let mut admin = step_admin_queue(hal, caps)?;
+        let r = Self::configure(hal, &mut admin, pci, cfg, switches, knobs, &caps);
+        *failed = admin.failed;
+        Ok((admin, r?))
+    }
+
+    /// The device that [`EnaDevice::setup`] brought up.
+    pub(crate) fn assemble(hal: H, pci: PciFunction, admin: AdminQueue, c: Configured) -> Self {
+        Self {
+            hal,
+            pci,
+            admin,
+            attrs: c.attrs,
+            limits: c.limits,
+            llq: c.llq,
+            queues: c.queues,
+            rss: c.rss,
+            io: c.io,
+            msix: c.msix,
+        }
+    }
+
+    fn configure(
+        hal: &H,
+        admin: &mut AdminQueue,
+        pci: PciFunction,
+        cfg: &EnaConfig,
+        switches: Switches,
+        knobs: Knobs,
+        caps: &Caps,
+    ) -> Result<Configured, EnaError> {
+        let (attrs, limits) = step_features(hal, admin, pci, cfg, knobs)?;
         let llq = if cfg.prefer_llq && pci.has_llq_bar {
-            step_llq(&hal, &mut admin, &attrs)?
+            step_llq(hal, admin, &attrs, switches.llq_accel, knobs)?
         } else {
             None
         };
-        let pairs = cfg
+        if knobs.gets {
+            // Linux `ena_com_init_interrupt_moderation`, after the host side is set up.
+            read_only_gets(hal, admin, attrs.supported_features, &[feature::INTERRUPT_MODERATION])?;
+        }
+        // Linux enables MSI-X and the admin interrupt after the device is configured and before
+        // any queue exists (`ena_enable_msix_and_set_admin_interrupts`).
+        let msix = if switches.msix {
+            Msix::enable(hal, pci)
+        } else {
+            None
+        };
+        enable_admin_interrupt(hal);
+        let mut pairs = cfg
             .queue_pairs
             .clamp(1, MAX_QUEUE_PAIRS)
             .min(limits.max_pairs as usize);
-        let queues = step_create_queues(&hal, &mut admin, &caps, &cfg, &limits, llq, pairs)?;
+        if let Some(m) = &msix {
+            if pairs > m.max_pairs() {
+                ena_log!(
+                    hal,
+                    "MSI-X: {} vector(s) serve {} queue pair(s) plus the admin vector; \
+                     reducing {pairs} requested pair(s) to {}",
+                    m.info().table_size,
+                    m.max_pairs(),
+                    m.max_pairs(),
+                );
+                pairs = m.max_pairs();
+            }
+            if knobs.unmask {
+                // Linux has requested every I/O IRQ before `CREATE_CQ` (`ena_up`), which unmasks
+                // its table entry. The entries keep pointing at the private sink page.
+                m.unmask(hal, pairs + 1);
+            }
+        }
+        // Linux sets the hash function in `ena_probe` (`ena_rss_init_default`) and FreeBSD before
+        // `ena_up` creates the queues, so the device sees it before the first `CREATE_CQ`.
+        let rss_hash = configure_rss_hash(hal, admin, caps, attrs.supported_features)?;
+        let queues = step_create_queues(
+            hal,
+            admin,
+            caps,
+            cfg,
+            &limits,
+            llq,
+            pairs,
+            msix.as_ref(),
+            knobs,
+        )?;
+        if let Some(m) = &msix {
+            // A set bit would mean the device tried to raise a vector, which stays masked.
+            ena_log!(hal, "MSI-X: PBA pending bits {:#010x}", m.pending(hal));
+        }
         let rss = if queues.len() > 1 {
-            step_rss(&hal, &mut admin, &caps, attrs.supported_features, &queues)?
+            step_rss(hal, admin, caps, attrs.supported_features, &queues, rss_hash)?
         } else {
             None
         };
+        set_mtu(hal, admin, cfg, &attrs)?;
         let io = queues
             .iter()
-            .map(|q| QueueIo::build(&hal, &caps, q, llq.as_ref(), attrs.mtu))
+            .map(|q| QueueIo::build(hal, caps, q, llq.as_ref(), attrs.mtu))
             .collect::<Result<Vec<_>, _>>()
-            .inspect_err(|e| ena_log!(&hal, "queue setup failed (MTU {}): {e}", attrs.mtu))?;
+            .inspect_err(|e| ena_log!(hal, "queue setup failed (MTU {}): {e}", attrs.mtu))?;
         ena_log!(
-            &hal,
+            hal,
             "ready: MAC {}, MTU {}, {} queue pair(s), tx {}, RSS {}",
             Mac(attrs.mac),
             attrs.mtu,
@@ -508,16 +733,14 @@ impl<H: Hal> EnaDevice<H> {
             if llq.is_some() { "LLQ" } else { "host memory" },
             rss.as_ref().map_or("off", |_| "on"),
         );
-        Ok(Self {
-            hal,
-            pci,
-            admin,
+        Ok(Configured {
             attrs,
             limits,
             llq,
             queues,
             rss,
             io,
+            msix,
         })
     }
 
@@ -549,6 +772,12 @@ impl<H: Hal> EnaDevice<H> {
     #[must_use]
     pub fn llq(&self) -> Option<&LlqSettings> {
         self.llq.as_ref()
+    }
+
+    /// MSI-X state: `None` when the function has no usable MSI-X capability.
+    #[must_use]
+    pub fn msix(&self) -> Option<&MsixInfo> {
+        self.msix.as_ref().map(Msix::info)
     }
 
     /// Number of tx/rx queue pairs created.
@@ -612,7 +841,7 @@ impl<H: Hal> EnaDevice<H> {
 // ---- Steps -----------------------------------------------------------------------------
 
 /// `Probe`: confirm the register block answers, through the readless MMIO read path.
-fn step_probe<H: Hal>(hal: &H) -> Result<(), EnaError> {
+pub(crate) fn step_probe<H: Hal>(hal: &H) -> Result<(), EnaError> {
     let step = InitStep::Probe;
     let resp = hal.dma_alloc(8, 8);
     hal.mmio_write32(BAR_REGS, regs::MMIO_RESP_LO_OFF, resp.phys as u32);
@@ -689,7 +918,7 @@ fn caps_timeout(units: u32, default: Duration) -> Duration {
 }
 
 /// `Reset`: pulse `DEV_CTL.reset` and wait for `DEV_STS.reset_in_progress` to rise and fall.
-fn step_reset<H: Hal>(hal: &H) -> Result<Caps, EnaError> {
+pub(crate) fn step_reset<H: Hal>(hal: &H) -> Result<Caps, EnaError> {
     let step = InitStep::Reset;
     let raw_caps = hal.mmio_read32(BAR_REGS, regs::CAPS_OFF);
     let caps = Caps::decode(raw_caps);
@@ -834,7 +1063,9 @@ fn step_admin_queue<H: Hal>(hal: &H, caps: Caps) -> Result<AdminQueue, EnaError>
         regs::queue_caps(AENQ_DEPTH, admin::AENQ_ENTRY_SIZE as u16),
     );
     hal.barrier_write();
-    w(regs::AENQ_HEAD_DB_OFF, u32::from(AENQ_DEPTH));
+    // Admin completions are polled until the interrupt setup below: Linux masks the admin
+    // interrupt right after `ena_com_admin_init` (`ena_com_set_admin_polling_mode(true)`).
+    w(regs::INTR_MASK_OFF, ADMIN_INTR_MASKED);
     ena_log!(
         hal,
         "admin queue: AQ {:#x} ACQ {:#x} AENQ {:#x}, depth {ADMIN_DEPTH} (AENQ {AENQ_DEPTH})",
@@ -850,7 +1081,22 @@ fn step_admin_queue<H: Hal>(hal: &H, caps: Caps) -> Result<AdminQueue, EnaError>
         acq_head: 0,
         next_id: 0,
         timeout: caps_timeout(caps.admin_cmd_timeout_100ms, DEFAULT_ADMIN_TIMEOUT),
+        failed: None,
     })
+}
+
+/// `ENA_REGS_ADMIN_INTR_MASK`: written to `INTR_MASK` while the admin queue is polled.
+const ADMIN_INTR_MASKED: u32 = 1;
+
+/// Admin interrupt and AENQ doorbell, in the order of Linux
+/// `ena_enable_msix_and_set_admin_interrupts`: `ena_com_set_admin_polling_mode(false)` clears
+/// `INTR_MASK`, then `ena_com_admin_aenq_enable` hands every AENQ entry to the device. Linux has
+/// the admin vector (vector 0) requested by now. Here it is masked in the MSI-X table (or MSI-X is
+/// absent), so admin completions and AENQ events only set a pending bit and quack keeps polling.
+fn enable_admin_interrupt<H: Hal>(hal: &H) {
+    hal.mmio_write32(BAR_REGS, regs::INTR_MASK_OFF, 0);
+    hal.barrier_write();
+    hal.mmio_write32(BAR_REGS, regs::AENQ_HEAD_DB_OFF, u32::from(AENQ_DEPTH));
 }
 
 fn supports(attr_features: u32, id: u8) -> bool {
@@ -873,12 +1119,11 @@ fn log_device_attr<H: Hal>(hal: &H, attr: &DeviceAttr) {
     );
 }
 
-fn log_mtu<H: Hal>(hal: &H, mtu: u32, configured: u16, attr: &DeviceAttr) {
+fn log_mtu<H: Hal>(hal: &H, mtu: u32, configured: u16, max_mtu: u32, features: u32) {
     ena_log!(
         hal,
-        "MTU {mtu} (configured {configured}, device max {}){}",
-        attr.max_mtu,
-        if supports(attr.supported_features, feature::MTU) {
+        "MTU {mtu} (configured {configured}, device max {max_mtu}){}",
+        if supports(features, feature::MTU) {
             ""
         } else {
             ", MTU feature absent so not set"
@@ -897,16 +1142,72 @@ fn log_limits<H: Hal>(hal: &H, limits: &QueueLimits, ext: bool) {
     );
 }
 
-/// `Features`: device attributes, queue limits, host attributes, MTU and AENQ groups.
+/// `SET_FEATURE(HOST_ATTR_CONFIG)` with Linux's host information, sent before
+/// `GET_FEATURE(DEVICE_ATTRIBUTES)` as Linux, FreeBSD and DPDK all do. The device tailors its
+/// answers to what the host declares here. Run 5 on c7g: Linux host info (see the constants
+/// above) is what made `CREATE_CQ` succeed; DPDK-style info got status 6 on every attempt. Only a
+/// timeout is fatal.
+fn set_host_attributes<H: Hal>(
+    hal: &H,
+    adm: &mut AdminQueue,
+    pci: PciFunction,
+    cfg: &EnaConfig,
+) -> Result<(), EnaError> {
+    let page = alloc_dma_unchecked(hal, HOST_INFO_PAGE);
+    let mut info = HostInfo::zeroed();
+    info.os_type = admin::OS_TYPE_LINUX;
+    info.os_dist_str[..HOST_OS_DIST_STR.len()].copy_from_slice(HOST_OS_DIST_STR);
+    info.kernel_ver_str[..HOST_KERNEL_VER_STR.len()].copy_from_slice(HOST_KERNEL_VER_STR);
+    info.kernel_ver = HOST_KERNEL_VER;
+    info.driver_version = HOST_DRIVER_VERSION;
+    info.ena_spec_version = 2 << 8;
+    info.bdf = pci.bdf();
+    info.num_cpus = u16::try_from(cfg.queue_pairs.clamp(1, MAX_QUEUE_PAIRS)).unwrap_or(1);
+    info.driver_supported_features = admin::HOST_INFO_FEATURES_LINUX;
+    #[cfg(test)]
+    if LEGACY_HOST_INFO.with(core::cell::Cell::get) {
+        // The host info quack sent before Run 5 (DPDK-style), for tests that show a device
+        // demanding the Linux one rejects it.
+        info.os_type = admin::OS_TYPE_DPDK;
+        info.os_dist_str = [0; 128];
+        info.os_dist_str[..5].copy_from_slice(b"quack");
+        info.kernel_ver_str = [0; 32];
+        info.kernel_ver_str[..5].copy_from_slice(b"quack");
+        info.driver_version = 1 << 8;
+        info.kernel_ver = info.driver_version;
+        info.driver_supported_features =
+            admin::HOST_INFO_RX_OFFSET | admin::HOST_INFO_RSS_CONFIGURABLE_FUNCTION_KEY;
+    }
+    dma_write(&page, &info);
+    hal.barrier_write();
+    let host_attr = HostAttrDesc {
+        os_info_ba: MemAddr::new(page.phys),
+        debug_ba: MemAddr::default(),
+        debug_area_size: 0,
+    };
+    match adm.set_feature(hal, feature::HOST_ATTR_CONFIG, &host_attr, None) {
+        Ok(()) => Ok(()),
+        Err(CmdError::Status(s)) => {
+            ena_log!(hal, "host attributes rejected (status {s}); continuing");
+            Ok(())
+        }
+        Err(CmdError::Timeout) => Err(CmdError::Timeout.at(InitStep::Features)),
+    }
+}
+
+/// `Features`: host attributes, device attributes, queue limits and AENQ groups. The MTU is
+/// chosen here but set by [`set_mtu`] once the queues exist.
 fn step_features<H: Hal>(
     hal: &H,
     adm: &mut AdminQueue,
     pci: PciFunction,
     cfg: &EnaConfig,
+    knobs: Knobs,
 ) -> Result<(DeviceAttributes, QueueLimits), EnaError> {
     let step = InitStep::Features;
     let e = |c: CmdError| c.at(step);
 
+    set_host_attributes(hal, adm, pci, cfg)?;
     let attr: DeviceAttr = adm
         .get_feature(hal, feature::DEVICE_ATTRIBUTES, 0)
         .map_err(e)?;
@@ -944,32 +1245,6 @@ fn step_features<H: Hal>(
         return Err(EnaError::Unsupported("device offers no I/O queues"));
     }
 
-    // Host attributes are informational. Only a timeout is fatal.
-    let page = alloc_dma_unchecked(hal, HOST_INFO_PAGE);
-    let mut info = HostInfo::zeroed();
-    // `os_type` must be one of `ena_admin_os_type` (1..=6); zero was rejected as an illegal
-    // parameter. DPDK is the closest match: a polled, interrupt-free driver.
-    info.os_type = admin::OS_TYPE_DPDK;
-    info.os_dist_str[..5].copy_from_slice(b"quack");
-    info.ena_spec_version = 2 << 8;
-    info.bdf = pci.bdf();
-    info.num_cpus = u16::try_from(cfg.queue_pairs.clamp(1, MAX_QUEUE_PAIRS)).unwrap_or(1);
-    info.driver_version = 1 << 8;
-    dma_write(&page, &info);
-    hal.barrier_write();
-    let host_attr = HostAttrDesc {
-        os_info_ba: MemAddr::new(page.phys),
-        debug_ba: MemAddr::default(),
-        debug_area_size: 0,
-    };
-    match adm.set_feature(hal, feature::HOST_ATTR_CONFIG, &host_attr, None) {
-        Ok(()) => {}
-        Err(CmdError::Status(s)) => {
-            ena_log!(hal, "host attributes rejected (status {s}); continuing");
-        }
-        Err(CmdError::Timeout) => return Err(CmdError::Timeout.at(step)),
-    }
-
     let mtu = if cfg.mtu == 0 {
         return Err(EnaError::Unsupported("configured MTU is zero"));
     } else {
@@ -978,9 +1253,11 @@ fn step_features<H: Hal>(
     if mtu == 0 {
         return Err(EnaError::Unsupported("device reports a zero maximum MTU"));
     }
-    if supports(feats, feature::MTU) {
-        adm.set_feature(hal, feature::MTU, &MtuDesc { mtu }, None)
-            .map_err(e)?;
+
+    if knobs.gets {
+        // Linux `ena_com_get_dev_attr_feat`: offload and hardware hints right after the AENQ
+        // configuration is read.
+        read_only_gets(hal, adm, feats, &[feature::STATELESS_OFFLOAD_CONFIG, feature::HW_HINTS])?;
     }
 
     if supports(feats, feature::AENQ_CONFIG) {
@@ -1000,7 +1277,6 @@ fn step_features<H: Hal>(
             set.enabled_groups,
         );
     }
-    log_mtu(hal, mtu, cfg.mtu, &attr);
 
     Ok((
         DeviceAttributes {
@@ -1013,6 +1289,40 @@ fn step_features<H: Hal>(
         },
         limits,
     ))
+}
+
+/// `GET_FEATURE` for each of `ids` the device supports, discarding the answer. A rejected command
+/// is logged and ignored; only a timeout fails.
+fn read_only_gets<H: Hal>(
+    hal: &H,
+    adm: &mut AdminQueue,
+    feats: u32,
+    ids: &[u8],
+) -> Result<(), EnaError> {
+    for &id in ids.iter().filter(|&&id| supports(feats, id)) {
+        match adm.get_feature::<H, MtuDesc>(hal, id, 0) {
+            Ok(_) | Err(CmdError::Status(_)) => {}
+            Err(CmdError::Timeout) => return Err(CmdError::Timeout.at(InitStep::Features)),
+        }
+    }
+    Ok(())
+}
+
+/// `SET_FEATURE(MTU)` after queue creation and RSS, where Linux (`ena_up_complete`) and FreeBSD
+/// send it. Failures are reported against `Features`, the step that chose the MTU.
+fn set_mtu<H: Hal>(
+    hal: &H,
+    adm: &mut AdminQueue,
+    cfg: &EnaConfig,
+    attrs: &DeviceAttributes,
+) -> Result<(), EnaError> {
+    let mtu = u32::from(attrs.mtu);
+    if supports(attrs.supported_features, feature::MTU) {
+        adm.set_feature(hal, feature::MTU, &MtuDesc { mtu }, None)
+            .map_err(|c| c.at(InitStep::Features))?;
+    }
+    log_mtu(hal, mtu, cfg.mtu, attrs.max_mtu, attrs.supported_features);
+    Ok(())
 }
 
 /// DMA memory for a driver-owned scratch page. Addressability was checked for the admin rings
@@ -1028,7 +1338,14 @@ fn pick(supported: u16, prefs: &[u16]) -> Option<u16> {
 
 /// Choose an LLQ layout from the device offer. Returns the `SET_FEATURE` payload, or `None`
 /// if the device offers nothing the driver can use.
-fn choose_llq(offer: &LlqDesc) -> Option<LlqDesc> {
+///
+/// Like `ena_com_set_llq` in Linux, FreeBSD and DPDK, the payload carries the four `*_enabled`
+/// fields and the accel mode `enabled_flags`. The offer's limits and `supported` words are not
+/// echoed back. Linux enables `DISABLE_META_CACHING | LIMIT_TX_BURST` unconditionally. Here a flag
+/// is enabled only when the device supports it, `accel` is set, and the tx path can honour it:
+/// the metadata descriptor and the packet descriptor must share the first LLQ entry, which needs
+/// two descriptors before the header.
+fn choose_llq(offer: &LlqDesc, accel: bool) -> Option<LlqDesc> {
     let device_llq =
         offer.supported_modes == 0 || offer.supported_modes & admin::LLQ_MODE_DEVICE_LLQ_BIT != 0;
     if !device_llq || offer.max_llq_num == 0 || offer.dev_llq_max_depth == 0 {
@@ -1064,28 +1381,60 @@ fn choose_llq(offer: &LlqDesc) -> Option<LlqDesc> {
             admin::LLQ_SINGLE_DESC_PER_ENTRY,
         ],
     )?;
+    let mut flags = if accel {
+        (offer.accel_mode[0] as u16)
+            & (admin::LLQ_ACCEL_DISABLE_META_CACHING | admin::LLQ_ACCEL_LIMIT_TX_BURST)
+    } else {
+        0
+    };
+    if before < admin::LLQ_NUM_DESCS_BEFORE_HEADER_2 {
+        flags &= !admin::LLQ_ACCEL_DISABLE_META_CACHING;
+    }
     Some(LlqDesc {
         header_location_ctrl_enabled: header,
         entry_size_ctrl_enabled: entry,
         desc_num_before_header_enabled: before,
         descriptors_stride_ctrl_enabled: stride,
-        accel_mode: [0; 2],
-        ..*offer
+        // `ena_admin_accel_mode_set`: `enabled_flags` in the low half of the first word.
+        accel_mode: [u32::from(flags), 0],
+        ..LlqDesc::default()
     })
 }
 
-fn llq_settings(set: &LlqDesc) -> LlqSettings {
+/// Layout in use after `choice` was accepted. With 256-byte entries the depth limit is the wide
+/// LLQ depth, or half the normal depth when the device does not advertise one (Linux
+/// `ena_calc_io_queue_size`).
+fn llq_settings(choice: &LlqDesc, offer: &LlqDesc) -> LlqSettings {
+    let entry_size = match choice.entry_size_ctrl_enabled {
+        admin::LLQ_ENTRY_SIZE_128B => 128,
+        admin::LLQ_ENTRY_SIZE_192B => 192,
+        _ => 256,
+    };
+    let max_depth = match (entry_size, offer.dev_llq_max_wide_llq_depth) {
+        (256, 0) => offer.dev_llq_max_depth / 2,
+        (256, wide) => u32::from(wide),
+        _ => offer.dev_llq_max_depth,
+    };
+    let flags = choice.accel_mode[0] as u16;
+    // `dev_llq_max_tx_burst_size` is in bytes, in the upper half of the first accel word; Linux
+    // divides it by the entry size (`ena_com_config_llq_info`). Zero means no limit. A burst
+    // smaller than one entry still allows one entry per doorbell, which is the closest the
+    // driver can get.
+    let burst_bytes = offer.accel_mode[0] >> 16;
+    let max_entries_in_tx_burst = if flags & admin::LLQ_ACCEL_LIMIT_TX_BURST != 0 && burst_bytes != 0 {
+        (burst_bytes / u32::from(entry_size)).clamp(1, u32::from(u16::MAX)) as u16
+    } else {
+        0
+    };
     LlqSettings {
-        entry_size: match set.entry_size_ctrl_enabled {
-            admin::LLQ_ENTRY_SIZE_128B => 128,
-            admin::LLQ_ENTRY_SIZE_192B => 192,
-            _ => 256,
-        },
-        descs_before_header: set.desc_num_before_header_enabled as u8,
-        multiple_descs_per_entry: set.descriptors_stride_ctrl_enabled
+        entry_size,
+        descs_before_header: choice.desc_num_before_header_enabled as u8,
+        multiple_descs_per_entry: choice.descriptors_stride_ctrl_enabled
             == admin::LLQ_MULTIPLE_DESCS_PER_ENTRY,
-        max_queues: set.max_llq_num,
-        max_depth: set.dev_llq_max_depth,
+        max_queues: offer.max_llq_num,
+        max_depth,
+        disable_meta_caching: flags & admin::LLQ_ACCEL_DISABLE_META_CACHING != 0,
+        max_entries_in_tx_burst,
     }
 }
 
@@ -1094,13 +1443,22 @@ fn step_llq<H: Hal>(
     hal: &H,
     adm: &mut AdminQueue,
     attrs: &DeviceAttributes,
+    accel: bool,
+    knobs: Knobs,
 ) -> Result<Option<LlqSettings>, EnaError> {
     let step = InitStep::Llq;
     if !supports(attrs.supported_features, feature::LLQ) {
         ena_log!(hal, "LLQ: feature not supported; using host-memory tx queues");
         return Ok(None);
     }
-    let offer: LlqDesc = match adm.get_feature(hal, feature::LLQ, 0) {
+    // Version 1 as FreeBSD and DPDK ask (Linux asks for 2). Version 0 gets the legacy layout,
+    // without the recommended entry size, wide depth and accel mode fields.
+    let query_version = if knobs.llqv2 {
+        admin::LLQ_FEATURE_VERSION_2
+    } else {
+        admin::LLQ_FEATURE_VERSION_1
+    };
+    let offer: LlqDesc = match adm.get_feature(hal, feature::LLQ, query_version) {
         Ok(o) => o,
         Err(CmdError::Status(_)) => {
             ena_log!(hal, "LLQ: GET_FEATURE rejected; using host-memory tx queues");
@@ -1111,7 +1469,8 @@ fn step_llq<H: Hal>(
     ena_log!(
         hal,
         "LLQ offer: {} queue(s), depth {} (wide {}), header loc {:#x}, entry size {:#x} \
-         (recommended {:#x}), descs before header {:#x}, stride {:#x}, modes {:#x}, version {}",
+         (recommended {:#x}), descs before header {:#x}, stride {:#x}, modes {:#x}, version {}, \
+         accel supported {:#x} (dev burst {} B, host burst {} B)",
         offer.max_llq_num,
         offer.dev_llq_max_depth,
         offer.dev_llq_max_wide_llq_depth,
@@ -1122,20 +1481,33 @@ fn step_llq<H: Hal>(
         offer.descriptors_stride_ctrl_supported,
         offer.supported_modes,
         offer.feature_version,
+        offer.accel_mode[0] & 0xffff,
+        offer.accel_mode[0] >> 16,
+        offer.accel_mode[1] & 0xffff,
     );
-    let Some(choice) = choose_llq(&offer) else {
+    let mut wanted = offer;
+    if knobs.entry128 && offer.entry_size_ctrl_supported & admin::LLQ_ENTRY_SIZE_128B != 0 {
+        wanted.entry_size_recommended = admin::LLQ_ENTRY_SIZE_128B as u8;
+    }
+    let Some(choice) = choose_llq(&wanted, accel) else {
         ena_log!(hal, "LLQ: no usable layout in the offer; using host-memory tx queues");
         return Ok(None);
     };
-    match adm.set_feature(hal, feature::LLQ, &choice, None) {
+    // The device's own `feature_version` goes back in the command, as Linux does.
+    match adm.set_feature_versioned(hal, feature::LLQ, offer.feature_version, &choice, None) {
         Ok(()) => {
-            let s = llq_settings(&choice);
+            let s = llq_settings(&choice, &offer);
             ena_log!(
                 hal,
-                "LLQ: entry {} B, {} desc(s) before header, {} descs per entry",
+                "LLQ: entry {} B, {} desc(s) before header, {} descs per entry, max depth {}, \
+                 accel enabled {:#x} (meta descriptor per packet {}, burst limit {} entries)",
                 s.entry_size,
                 s.descs_before_header,
                 if s.multiple_descs_per_entry { "multiple" } else { "single" },
+                s.max_depth,
+                choice.accel_mode[0] & 0xffff,
+                if s.disable_meta_caching { "yes" } else { "no" },
+                s.max_entries_in_tx_burst,
             );
             Ok(Some(s))
         }
@@ -1156,18 +1528,30 @@ fn floor_pow2(v: u32) -> u16 {
     }
 }
 
+/// Context logged when `CREATE_CQ` fails.
+#[derive(Clone, Copy)]
+struct CqDiag {
+    direction: u8,
+    queue: usize,
+    depth_limit: u32,
+    /// `msix_vector` to send: a vector of the enabled table, or [`NO_MSIX_VECTOR`].
+    msix_vector: u32,
+}
 fn create_cq<H: Hal>(
     hal: &H,
     adm: &mut AdminQueue,
     caps: &Caps,
     depth: u16,
     entry_words: u8,
+    diag: CqDiag,
 ) -> Result<(CreateCqResp, DmaBuf), EnaError> {
     let step = InitStep::CreateQueues;
     let entry_bytes = usize::from(entry_words) * 4;
     let ring = alloc_dma(hal, caps, usize::from(depth) * entry_bytes, 4096)?;
-    // Like `ena_com_create_io_cq`, which DPDK also uses for polled queues: interrupt mode is
-    // always set, and a queue without a vector passes -1. Quack never unmasks the interrupt.
+    // Like `ena_com_create_io_cq` (Linux, FreeBSD and DPDK): interrupt mode is always set. The
+    // vector is the queue pair's MSI-X vector (`ENA_IO_IRQ_IDX`), shared by its tx and rx CQ; a
+    // function without MSI-X passes -1 as DPDK does for polled queues. Quack never unmasks the
+    // vector or writes the CQ interrupt unmask register, so no interrupt is delivered.
     let cmd = CreateCqCmd {
         aq_common_descriptor: AqCommonDesc {
             command_id: 0,
@@ -1177,7 +1561,7 @@ fn create_cq<H: Hal>(
         cq_caps_1: admin::CQ_CAPS_1_INTERRUPT_MODE_ENABLED,
         cq_caps_2: entry_words & admin::CQ_CAPS_2_ENTRY_SIZE_WORDS_MASK,
         cq_depth: depth,
-        msix_vector: NO_MSIX_VECTOR,
+        msix_vector: diag.msix_vector,
         cq_ba: MemAddr::new(ring.phys),
     };
     let resp = adm
@@ -1185,7 +1569,18 @@ fn create_cq<H: Hal>(
         .map_err(|c| {
             ena_log!(
                 hal,
-                "  (CREATE_CQ depth {depth} entry {entry_words} words ring {:#x})",
+                "  (CREATE_CQ dir {} queue {} cq_caps_1 {:#04x} cq_caps_2 {:#04x} msix {:#x} \
+                 depth {depth} (device limit {}) entry {entry_words} words ring {:#x})",
+                if diag.direction == admin::SQ_DIRECTION_TX {
+                    "tx"
+                } else {
+                    "rx"
+                },
+                diag.queue,
+                cmd.cq_caps_1,
+                cmd.cq_caps_2,
+                cmd.msix_vector,
+                diag.depth_limit,
                 ring.phys
             );
             c.at(step)
@@ -1249,10 +1644,25 @@ fn make_ring<H: Hal>(
     direction: u8,
     wanted: Placement,
     depth: u16,
+    queue: usize,
+    depth_limit: u32,
+    msix_vector: u32,
 ) -> Result<RingInfo, EnaError> {
     let step = InitStep::CreateQueues;
     let cq_words = cq_entry_words(direction);
-    let (cq, cq_ring) = create_cq(hal, adm, caps, depth, cq_words)?;
+    let (cq, cq_ring) = create_cq(
+        hal,
+        adm,
+        caps,
+        depth,
+        cq_words,
+        CqDiag {
+            direction,
+            queue,
+            depth_limit,
+            msix_vector,
+        },
+    )?;
     let mut placement = wanted;
     let (sq, sq_ring) = loop {
         match create_sq(hal, adm, caps, direction, placement, cq.cq_idx, depth) {
@@ -1302,12 +1712,23 @@ fn step_create_queues<H: Hal>(
     limits: &QueueLimits,
     llq: Option<LlqSettings>,
     pairs: usize,
+    msix: Option<&Msix>,
+    knobs: Knobs,
 ) -> Result<Vec<QueuePairInfo>, EnaError> {
-    let want = u32::from(cfg.queue_depth);
-    let rx_depth = floor_pow2(want.min(limits.max_rx_depth));
+    // Linux asks 1024 entries for rx and tx (`ENA_DEFAULT_RING_SIZE`), 512 for tx with wide LLQ
+    // (`ENA_DEFAULT_WIDE_LLQ_RING_SIZE`), then clamps to the device limits.
+    let want_rx = if knobs.depth { 1024 } else { u32::from(cfg.queue_depth) };
+    let rx_depth = floor_pow2(want_rx.min(limits.max_rx_depth));
     let mut out = Vec::with_capacity(pairs);
     for i in 0..pairs {
         let llq_here = llq.filter(|l| (i as u64) < u64::from(l.max_queues));
+        let want = if !knobs.depth {
+            u32::from(cfg.queue_depth)
+        } else if llq_here.is_some_and(|l| l.entry_size == 256) {
+            512
+        } else {
+            1024
+        };
         let tx_max = llq_here.map_or(limits.max_tx_depth, |l| {
             limits.max_tx_depth.min(l.max_depth)
         });
@@ -1326,7 +1747,18 @@ fn step_create_queues<H: Hal>(
         } else {
             Placement::Host
         };
-        let tx = make_ring(hal, adm, caps, admin::SQ_DIRECTION_TX, placement, tx_depth)?;
+        let vector = msix.map_or(NO_MSIX_VECTOR, |m| m.vector_for_pair(i));
+        let tx = make_ring(
+            hal,
+            adm,
+            caps,
+            admin::SQ_DIRECTION_TX,
+            placement,
+            tx_depth,
+            i,
+            tx_max,
+            vector,
+        )?;
         let rx = make_ring(
             hal,
             adm,
@@ -1334,11 +1766,15 @@ fn step_create_queues<H: Hal>(
             admin::SQ_DIRECTION_RX,
             Placement::Host,
             rx_depth,
+            i,
+            limits.max_rx_depth,
+            vector,
         )?;
         ena_log!(
             hal,
-            "queue pair {i}: tx SQ {} CQ {} depth {} {:?} (SQ db {:#x}, CQ head db {:#x}), \
-             rx SQ {} CQ {} depth {} (SQ db {:#x}, CQ head db {:#x}, unmask {:#x})",
+            "queue pair {i}: MSI-X vector {vector:#x}, tx SQ {} CQ {} depth {} {:?} (SQ db {:#x}, \
+             CQ head db {:#x}), rx SQ {} CQ {} depth {} (SQ db {:#x}, CQ head db {:#x}, \
+             unmask {:#x})",
             tx.sq_idx,
             tx.cq_idx,
             tx.depth,
@@ -1369,10 +1805,10 @@ fn step_rss<H: Hal>(
     caps: &Caps,
     feats: u32,
     queues: &[QueuePairInfo],
+    hash: Option<u32>,
 ) -> Result<Option<RssInfo>, EnaError> {
     let step = InitStep::Rss;
     let e = |c: CmdError| c.at(step);
-    let hash = configure_rss_hash(hal, adm, feats)?;
 
     if !supports(feats, feature::RSS_INDIRECTION_TABLE_CONFIG) {
         ena_log!(hal, "RSS: indirection table not configurable; device default spreading");
@@ -1435,46 +1871,92 @@ fn step_rss<H: Hal>(
     }))
 }
 
+/// Standard 40-byte Toeplitz key (Microsoft RSS verification key). Linux fills the hash key
+/// buffer with a random key (`netdev_rss_key_fill`) and `key_parts` 10 before the first `GET`; the
+/// device overwrites it when it returns its own key.
+const DEFAULT_RSS_KEY: [u8; 40] = [
+    0x6d, 0x5a, 0x56, 0xda, 0x25, 0x5b, 0x0e, 0xc2, 0x41, 0x67, 0x25, 0x3d, 0x43, 0xa3, 0x8f,
+    0xb0, 0xd0, 0xca, 0x2b, 0xcb, 0xae, 0x7b, 0x30, 0xb4, 0x77, 0xcb, 0x2d, 0xa3, 0x80, 0x30,
+    0xf2, 0x0c, 0x6a, 0x42, 0xb7, 0x3b, 0xbe, 0xac, 0x01, 0xfa,
+];
+
 /// Selects Toeplitz (or CRC32) when the device lets the driver choose; `None` means the device
 /// keeps its default hash.
+///
+/// Mirrors `ena_com_fill_hash_function` and `ena_com_set_hash_function` as Linux
+/// (`ena_rss_init_default`) and FreeBSD call them before any queue exists: `GET_FEATURE` with the
+/// 48-byte hash key control buffer, `GET_FEATURE` without it (the "is the function supported"
+/// check), then `SET_FEATURE` with the key buffer from the first `GET`. `SET_FEATURE` carries
+/// only `selected_func` (bit `1 << f`) and `init_val`; `supported_func` stays 0. The control
+/// buffer is flagged `CTRL_DATA_INDIRECT` only. Devices only advertise the feature when the host
+/// information declares `RSS_CONFIGURABLE_FUNCTION_KEY`.
+///
+/// Like Linux (`rc != -EOPNOTSUPP` is the only fatal case there, but the hash is an optimisation
+/// and must never block queue creation), a rejected command is logged and the device keeps its
+/// default hash. Only a timeout fails the step.
 fn configure_rss_hash<H: Hal>(
     hal: &H,
     adm: &mut AdminQueue,
+    caps: &Caps,
     feats: u32,
 ) -> Result<Option<u32>, EnaError> {
-    let e = |c: CmdError| c.at(InitStep::Rss);
     if !supports(feats, feature::RSS_HASH_FUNCTION) {
         ena_log!(hal, "RSS: hash function not configurable; device default hash");
         return Ok(None);
     }
-    let func: RssHashFunction = match adm.get_feature(hal, feature::RSS_HASH_FUNCTION, 0) {
-        Ok(f) => f,
-        Err(CmdError::Status(admin::status::UNSUPPORTED_OPCODE)) => {
-            ena_log!(hal, "RSS: hash function unsupported; device default hash");
-            return Ok(None);
+    let key = alloc_dma(hal, caps, 4096, 4096)?;
+    // `ena_admin_feature_rss_flow_hash_control`: key_parts, reserved, key[10].
+    let mut init = [0u8; admin::RSS_HASH_KEY_LEN];
+    init[0..4].copy_from_slice(&(admin::RSS_KEY_PARTS as u32).to_le_bytes());
+    init[8..].copy_from_slice(&DEFAULT_RSS_KEY);
+    // SAFETY: `key` is a live 4096-byte allocation owned by the driver; `init` is 48 bytes.
+    unsafe { core::ptr::copy_nonoverlapping(init.as_ptr(), key.virt, init.len()) };
+    let ctrl = Some((&key, admin::RSS_HASH_KEY_LEN));
+    let rejected = |c: CmdError| match c {
+        CmdError::Timeout => Err(CmdError::Timeout.at(InitStep::Rss)),
+        CmdError::Status(st) => {
+            ena_log!(hal, "RSS: hash function rejected (status {st}); device default hash");
+            Ok(None)
         }
-        Err(c) => return Err(e(c)),
     };
-    let hash = pick(
-        func.supported_func as u16,
-        &[admin::HASH_TOEPLITZ as u16, admin::HASH_CRC32 as u16],
-    )
-    .map(u32::from)
-    .ok_or(EnaError::Unsupported("no supported RSS hash function"))
-    .inspect_err(|_| {
-        ena_log!(hal, "RSS: supported hash functions {:#x}", func.supported_func);
-    })?;
-    adm.set_feature(
+    let func: RssHashFunction = match adm.get_feature_ctrl(hal, feature::RSS_HASH_FUNCTION, 0, ctrl)
+    {
+        Ok(f) => f,
+        Err(c) => return rejected(c),
+    };
+    let Some(hash) = [admin::HASH_TOEPLITZ, admin::HASH_CRC32]
+        .into_iter()
+        .find(|f| func.supported_func & (1 << f) != 0)
+    else {
+        ena_log!(
+            hal,
+            "RSS: no supported hash function (mask {:#x}); device default hash",
+            func.supported_func
+        );
+        return Ok(None);
+    };
+    // `ena_com_set_hash_function` re-reads the feature without a buffer before the SET.
+    if let Err(c) = adm.get_feature::<H, RssHashFunction>(hal, feature::RSS_HASH_FUNCTION, 0) {
+        return rejected(c);
+    }
+    if let Err(c) = adm.set_feature(
         hal,
         feature::RSS_HASH_FUNCTION,
         &RssHashFunction {
-            supported_func: func.supported_func,
-            selected_func: hash,
+            supported_func: 0,
+            selected_func: 1 << hash,
             init_val: 0,
         },
-        None,
-    )
-    .map_err(e)?;
+        ctrl,
+    ) {
+        return rejected(c);
+    }
+    ena_log!(
+        hal,
+        "RSS: hash function {} (supported {:#x})",
+        HashName(Some(hash)),
+        func.supported_func,
+    );
     Ok(Some(hash))
 }
 
@@ -1537,6 +2019,283 @@ mod tests {
         assert_eq!(hal.aenq_enabled(), Some(0b11));
     }
 
+    /// Bug condition (ena-c7g-create-cq): a c7g-class device rejects every `CREATE_CQ` with
+    /// status 6 unless the host sent Linux host info (measured, Run 5) and followed the reference
+    /// handshake (unproven). Descriptor hypotheses were ruled out on hardware and removed.
+    fn probe_with_c7g_rule(rule: crate::mock::C7gCqRule) -> (MockHal, Result<EnaDevice<MockHal>, EnaError>) {
+        let hal = MockHal::with_config(c7g_config(rule));
+        let r = EnaDevice::probe(hal.clone(), pci(true));
+        (hal, r)
+    }
+
+    /// What the c7g.xlarge console showed: LLQ v1 with accel flags 0x3 and a 512 B device burst,
+    /// 256 B entries recommended, and an MSI-X table.
+    fn c7g_config(rule: crate::mock::C7gCqRule) -> MockConfig {
+        MockConfig {
+            c7g_cq_rule: Some(rule),
+            llq_accel: admin::LLQ_ACCEL_DISABLE_META_CACHING | admin::LLQ_ACCEL_LIMIT_TX_BURST,
+            llq_dev_burst_bytes: 512,
+            ..MockConfig::default()
+        }
+    }
+
+    fn probe_c7g_with(switches: Switches) -> Result<EnaDevice<MockHal>, EnaError> {
+        let hal = MockHal::with_config(c7g_config(crate::mock::C7gCqRule::ReferenceHandshake));
+        EnaDevice::probe_inner(hal, pci(true), EnaConfig::default(), switches)
+    }
+
+    /// The c7g rule needs both MSI-X (enabled, a vector per CQ, interrupt mode) and the LLQ accel
+    /// flags: a driver without either is rejected with status 6 at the first `CREATE_CQ`.
+    #[test]
+    fn c7g_rejects_the_old_dpdk_style_host_info() {
+        LEGACY_HOST_INFO.with(|c| c.set(true));
+        let (hal, r) = probe_with_c7g_rule(crate::mock::C7gCqRule::ReferenceHandshake);
+        LEGACY_HOST_INFO.with(|c| c.set(false));
+        assert_eq!(hal.host_info().expect("sent").os_type, admin::OS_TYPE_DPDK);
+        assert_eq!(
+            r.err(),
+            Some(EnaError::DeviceError {
+                step: InitStep::CreateQueues,
+                status: u32::from(admin::status::UNKNOWN_ERROR),
+            })
+        );
+    }
+    #[test]
+    fn c7g_needs_both_msix_and_llq_accel() {
+        assert!(probe_c7g_with(Switches::default()).is_ok());
+        let rejected = EnaError::DeviceError {
+            step: InitStep::CreateQueues,
+            status: u32::from(admin::status::UNKNOWN_ERROR),
+        };
+        for switches in [
+            Switches { msix: false, ..Switches::default() },
+            Switches { llq_accel: false, ..Switches::default() },
+            Switches { msix: false, llq_accel: false },
+        ] {
+            assert_eq!(probe_c7g_with(switches).err(), Some(rejected), "{switches:?}");
+        }
+    }
+
+    #[test]
+    fn msix_enabled_with_every_entry_masked_before_the_first_cq() {
+        let (hal, r) = probe_with_c7g_rule(crate::mock::C7gCqRule::ReferenceHandshake);
+        let dev = r.expect("probe");
+        let info = dev.msix().expect("MSI-X enabled");
+        assert_eq!(info.table_size, 32);
+        assert_eq!((info.table_bar, info.table_offset), (crate::mock::MSIX_BAR, 0));
+        assert_eq!(info.pba_offset as usize, crate::mock::MSIX_PBA_OFFSET);
+        let st = hal.msix_state().expect("capability");
+        assert!(st.enabled, "MSI-X Enable set");
+        assert!(!st.function_mask, "function mask cleared after the table is written, as Linux");
+        assert_eq!(st.table.len(), 32);
+        let sink = dev.msix.as_ref().expect("state").sink().phys;
+        for (i, e) in st.table.iter().enumerate() {
+            assert_eq!(e.control & 1, 1, "entry {i} masked");
+            assert_eq!(e.address, sink, "entry {i} targets the private sink page, not the GIC");
+            assert_eq!(e.data, i as u32);
+        }
+        // INTx off, the other command bits untouched.
+        assert_eq!(hal.pci_command(), 0x0016 | crate::mock::PCI_COMMAND_INTX_DISABLE);
+        // Nothing was delivered or became pending.
+        assert_eq!(dev.msix.as_ref().expect("state").pending(dev.hal()), 0);
+        assert!(logged(&hal, "MSI-X: capability at 0x50, 32 vector(s), table BAR1+0x0, PBA BAR1+0x1000"));
+        assert!(logged(&hal, "all entries masked"));
+    }
+
+    #[test]
+    fn cq_vectors_follow_linux_pair_mapping_with_interrupt_mode() {
+        let hal = MockHal::new();
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert_eq!(dev.queue_pair_count(), 4);
+        let cmds = hal.create_cq_cmds();
+        assert_eq!(cmds.len(), 8);
+        for (i, c) in cmds.iter().enumerate() {
+            assert_eq!(c.cq_caps_1, admin::CQ_CAPS_1_INTERRUPT_MODE_ENABLED);
+            // tx and rx CQ of pair `p` share vector `p + 1`; vector 0 stays with the admin queue.
+            assert_eq!(c.msix_vector, (i / 2 + 1) as u32, "CQ {i}");
+        }
+        // Quack never unmasks a vector: the table stays masked after queue creation.
+        assert!(hal.msix_state().expect("cap").table.iter().all(|e| e.control & 1 == 1));
+    }
+
+    #[test]
+    fn queue_pairs_are_reduced_to_the_msix_table() {
+        // 3 vectors: the admin vector and two for I/O.
+        let hal = MockHal::with_config(MockConfig {
+            msix_table_size: 3,
+            ..MockConfig::default()
+        });
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert_eq!(dev.queue_pair_count(), 2);
+        assert!(logged(&hal, "reducing 4 requested pair(s) to 2"));
+        let vectors: Vec<u32> = hal.create_cq_cmds().iter().map(|c| c.msix_vector).collect();
+        assert_eq!(vectors, [1, 1, 2, 2]);
+        // A single-entry table: one pair shares vector 0.
+        let hal = MockHal::with_config(MockConfig {
+            msix_table_size: 1,
+            ..MockConfig::default()
+        });
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert_eq!(dev.queue_pair_count(), 1);
+        assert!(hal.create_cq_cmds().iter().all(|c| c.msix_vector == 0));
+    }
+
+    #[test]
+    fn without_msix_capability_cqs_keep_vector_minus_one() {
+        let hal = MockHal::with_config(MockConfig {
+            msix_table_size: 0,
+            ..MockConfig::default()
+        });
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert!(dev.msix().is_none());
+        assert_eq!(dev.queue_pair_count(), 4);
+        assert!(hal.create_cq_cmds().iter().all(|c| c.msix_vector == NO_MSIX_VECTOR));
+        assert!(logged(&hal, "MSI-X: unavailable (no MSI-X capability)"));
+        assert_eq!(hal.pci_command(), 0x0016, "INTx untouched without MSI-X");
+    }
+
+    /// Linux order: admin interrupt masked (polling) after the admin queue exists, then, once
+    /// MSI-X is enabled and before any queue exists, `INTR_MASK` cleared and the AENQ handed over.
+    #[test]
+    fn admin_interrupt_follows_linux_order() {
+        let hal = MockHal::new();
+        let _dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        let w = hal.admin_intr_writes();
+        assert_eq!(
+            w,
+            [
+                (regs::INTR_MASK_OFF, 1, 0),
+                (regs::INTR_MASK_OFF, 0, 0),
+                (regs::AENQ_HEAD_DB_OFF, u32::from(AENQ_DEPTH), 0),
+            ]
+        );
+        let log = hal.admin_log();
+        let aenq = log
+            .iter()
+            .position(|e| e.opcode == admin::opcode::SET_FEATURE && e.feature == Some(feature::AENQ_CONFIG))
+            .expect("AENQ configured");
+        let cq = log.iter().position(|e| e.opcode == admin::opcode::CREATE_CQ).expect("CQ");
+        assert!(aenq < cq);
+    }
+
+    #[test]
+    fn llq_accel_flags_are_requested_when_supported() {
+        let (hal, r) = probe_with_c7g_rule(crate::mock::C7gCqRule::ReferenceHandshake);
+        let dev = r.expect("probe");
+        let en = hal.llq_enabled().expect("LLQ set");
+        assert_eq!(
+            en.accel_mode[0],
+            u32::from(admin::LLQ_ACCEL_DISABLE_META_CACHING | admin::LLQ_ACCEL_LIMIT_TX_BURST)
+        );
+        let l = dev.llq().expect("LLQ");
+        assert!(l.disable_meta_caching);
+        // 512 B device burst over 256 B entries.
+        assert_eq!((l.entry_size, l.max_entries_in_tx_burst), (256, 2));
+        // A device without accel support gets none, and host-memory tx never sees them.
+        let hal = MockHal::new();
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert_eq!(hal.llq_enabled().expect("LLQ").accel_mode, [0, 0]);
+        let l = dev.llq().expect("LLQ");
+        assert!(!l.disable_meta_caching && l.max_entries_in_tx_burst == 0);
+        let hal = MockHal::with_config(MockConfig { llq_supported: false, ..c7g_config(crate::mock::C7gCqRule::ReferenceHandshake) });
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert!(dev.llq().is_none() && hal.llq_enabled().is_none());
+    }
+
+    #[test]
+    fn accel_choice_follows_support_and_layout() {
+        let mut offer = LlqDesc {
+            max_llq_num: 4,
+            dev_llq_max_depth: 512,
+            header_location_ctrl_supported: admin::LLQ_INLINE_HEADER,
+            entry_size_ctrl_supported: admin::LLQ_ENTRY_SIZE_256B,
+            entry_size_recommended: admin::LLQ_ENTRY_SIZE_256B as u8,
+            desc_num_before_header_supported: admin::LLQ_NUM_DESCS_BEFORE_HEADER_2,
+            descriptors_stride_ctrl_supported: admin::LLQ_MULTIPLE_DESCS_PER_ENTRY,
+            accel_mode: [0x3 | 512 << 16, 0],
+            ..LlqDesc::default()
+        };
+        let both = u32::from(admin::LLQ_ACCEL_DISABLE_META_CACHING | admin::LLQ_ACCEL_LIMIT_TX_BURST);
+        assert_eq!(choose_llq(&offer, true).expect("usable").accel_mode, [both, 0]);
+        assert_eq!(choose_llq(&offer, false).expect("usable").accel_mode, [0, 0]);
+        // Only the supported flags are enabled.
+        offer.accel_mode[0] = u32::from(admin::LLQ_ACCEL_LIMIT_TX_BURST) | 512 << 16;
+        let c = choose_llq(&offer, true).expect("usable");
+        assert_eq!(c.accel_mode[0], u32::from(admin::LLQ_ACCEL_LIMIT_TX_BURST));
+        let s = llq_settings(&c, &offer);
+        assert!(!s.disable_meta_caching);
+        assert_eq!(s.max_entries_in_tx_burst, 2);
+        // One descriptor before the header cannot hold the metadata descriptor and the packet
+        // descriptor in the first entry, so the metadata flag is not enabled.
+        offer.accel_mode[0] = 0x3 | 512 << 16;
+        offer.desc_num_before_header_supported = admin::LLQ_NUM_DESCS_BEFORE_HEADER_1;
+        let c = choose_llq(&offer, true).expect("usable");
+        assert_eq!(c.accel_mode[0], u32::from(admin::LLQ_ACCEL_LIMIT_TX_BURST));
+        // A zero burst size means no limit; a burst under one entry still allows one entry.
+        offer.accel_mode[0] = 0x3;
+        let s = llq_settings(&choose_llq(&offer, true).expect("usable"), &offer);
+        assert_eq!(s.max_entries_in_tx_burst, 0);
+        offer.accel_mode[0] = 0x3 | 100 << 16;
+        let s = llq_settings(&choose_llq(&offer, true).expect("usable"), &offer);
+        assert_eq!(s.max_entries_in_tx_burst, 1);
+    }
+
+    /// Host info bytes the driver sends by default: Linux 3.0.0's (`ena_config_host_info`).
+    #[test]
+    fn default_host_info_is_the_linux_one() {
+        let hal = MockHal::new();
+        let _dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        let info = hal.host_info().expect("host info");
+        assert_eq!(info.os_type, admin::OS_TYPE_LINUX);
+        assert_eq!(info.kernel_ver, 0x0006_0166);
+        assert_eq!(info.driver_version, 0x6700_0003);
+        assert_eq!(info.ena_spec_version, 2 << 8);
+        assert_eq!(info.driver_supported_features, 0x3de);
+        assert_eq!(info.os_dist, 0);
+        assert_eq!(&info.os_dist_str[..32], b"6.1.102-108.177.amzn2023.aarch64");
+        assert!(info.os_dist_str[32..].iter().all(|&b| b == 0));
+        assert_eq!(&info.kernel_ver_str[..30], b"#1 SMP Tue Oct  1 12:00:00 UTC");
+        assert_eq!(info.num_cpus, 4);
+    }
+    /// c7g with Linux host info also advertises `INTERRUPT_MODERATION`. Quack declares the bit
+    /// but never reads, sets or unmasks anything for it.
+    #[test]
+    fn interrupt_moderation_is_advertised_but_never_used() {
+        let (hal, r) = probe_with_c7g_rule(crate::mock::C7gCqRule::ReferenceHandshake);
+        let dev = r.expect("probe");
+        assert_ne!(
+            dev.attrs.supported_features & (1 << feature::INTERRUPT_MODERATION),
+            0,
+            "the mock c7g advertises it for Linux host info"
+        );
+        assert!(
+            hal.admin_log()
+                .iter()
+                .all(|e| e.feature != Some(feature::INTERRUPT_MODERATION)),
+            "no command names the feature"
+        );
+    }
+    #[test]
+    fn c7g_accepts_cq_after_reference_handshake() {
+        let (hal, r) = probe_with_c7g_rule(crate::mock::C7gCqRule::ReferenceHandshake);
+        let dev = r.unwrap_or_else(|e| panic!("CREATE_CQ rejected: {e:?}"));
+        assert_eq!(dev.queue_pair_count(), 4);
+        // The device offered LLQ, which it hides from a driver that skips the handshake.
+        assert!(dev.llq().is_some());
+        // The reference-layout hash SET was accepted rather than skipped.
+        assert_eq!(dev.rss().and_then(|r| r.hash_function), Some(admin::HASH_TOEPLITZ));
+        let log = hal.admin_log();
+        let pos = |op, f| log.iter().position(|e| e.opcode == op && e.feature == f).unwrap();
+        let host = pos(admin::opcode::SET_FEATURE, Some(feature::HOST_ATTR_CONFIG));
+        let attrs = pos(admin::opcode::GET_FEATURE, Some(feature::DEVICE_ATTRIBUTES));
+        let mtu = pos(admin::opcode::SET_FEATURE, Some(feature::MTU));
+        let hash = pos(admin::opcode::SET_FEATURE, Some(feature::RSS_HASH_FUNCTION));
+        let first_cq = pos(admin::opcode::CREATE_CQ, None);
+        assert!(host < attrs, "host attributes first: {log:?}");
+        assert!(hash < first_cq, "hash function before the first CREATE_CQ: {log:?}");
+        assert!(first_cq < mtu, "MTU after the queues: {log:?}");
+    }
+
     #[test]
     fn rss_table_spreads_over_every_rx_queue() {
         let hal = MockHal::new();
@@ -1555,7 +2314,7 @@ mod tests {
         );
         assert_eq!(
             hal.rss_function().expect("hash").selected_func,
-            admin::HASH_TOEPLITZ
+            1 << admin::HASH_TOEPLITZ
         );
     }
 
@@ -1569,7 +2328,8 @@ mod tests {
         let dev = EnaDevice::probe_with(hal.clone(), pci(true), cfg).expect("probe");
         assert_eq!(dev.queue_pair_count(), 1);
         assert!(dev.rss().is_none());
-        assert!(hal.rss_table().is_none() && hal.rss_function().is_none());
+        // The hash function is set for any queue count; only the indirection table needs two.
+        assert!(hal.rss_table().is_none() && hal.rss_function().is_some());
     }
 
     #[test]
@@ -1836,6 +2596,24 @@ mod tests {
     }
 
     #[test]
+    fn rejected_hash_set_is_not_fatal() {
+        // c7g.xlarge answered `SET_FEATURE(RSS_HASH_FUNCTION)` with status 5. The device keeps
+        // its default hash and bring-up continues to queue creation and the indirection table.
+        let hal = MockHal::with_config(MockConfig {
+            reject_hash_set: true,
+            ..MockConfig::default()
+        });
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert_eq!(dev.queue_pair_count(), 4);
+        let rss = dev.rss().expect("indirection table configured");
+        assert_eq!(rss.hash_function, None);
+        assert!(hal.rss_function().is_none());
+        assert!(hal.rss_table().is_some());
+        assert!(logged(&hal, "hash function rejected (status 5)"));
+        assert!(logged(&hal, "command id"), "{:#?}", hal.log_lines());
+        assert!(logged(&hal, "(SET_FEATURE RSS_HASH_FUNCTION, feature id 10)"));
+    }
+    #[test]
     fn every_step_timeout_logs_its_cause() {
         let cases = [
             (InitStep::Probe, "probe: no readless response for VERSION"),
@@ -1843,7 +2621,7 @@ mod tests {
             (InitStep::AdminQueue, "admin queue: device not ready"),
             (InitStep::Features, "timed out after"),
             (InitStep::Llq, "(GET_FEATURE LLQ"),
-            (InitStep::CreateQueues, "(CREATE_CQ depth"),
+            (InitStep::CreateQueues, "(CREATE_CQ dir "),
             (InitStep::Rss, "(GET_FEATURE RSS_HASH_FUNCTION"),
         ];
         assert_eq!(cases.len(), InitStep::ALL.len());
@@ -1865,8 +2643,9 @@ mod tests {
             1,
         );
         let _ = EnaDevice::probe(hal.clone(), pci(true));
-        assert!(logged(&hal, "admin GET_FEATURE (opcode 8) id 0 failed: status 5 (illegal parameter)"));
-        assert!(logged(&hal, "(GET_FEATURE DEVICE_ATTRIBUTES id 1 version 0)"));
+        // Command 0 is SET_FEATURE(HOST_ATTR_CONFIG), sent before the device attributes.
+        assert!(logged(&hal, "admin GET_FEATURE (opcode 8, command id 1) failed: status 5 (illegal parameter)"));
+        assert!(logged(&hal, "(GET_FEATURE DEVICE_ATTRIBUTES, feature id 1, version 0)"));
     }
 
     #[test]
@@ -1911,8 +2690,8 @@ mod tests {
             supported_modes: admin::LLQ_MODE_DEVICE_LLQ_BIT,
             ..LlqDesc::zeroed()
         };
-        let set = choose_llq(&offer).expect("usable");
-        let s = llq_settings(&set);
+        let set = choose_llq(&offer, true).expect("usable");
+        let s = llq_settings(&set, &offer);
         assert_eq!(
             (
                 s.entry_size,
@@ -1921,16 +2700,41 @@ mod tests {
             ),
             (128, 1, false)
         );
+        // Only the `*_enabled` fields go back to the device; the offer's limits and accel words
+        // do not.
+        assert_eq!(
+            set,
+            LlqDesc {
+                header_location_ctrl_enabled: admin::LLQ_INLINE_HEADER,
+                entry_size_ctrl_enabled: admin::LLQ_ENTRY_SIZE_128B,
+                desc_num_before_header_enabled: admin::LLQ_NUM_DESCS_BEFORE_HEADER_1,
+                descriptors_stride_ctrl_enabled: admin::LLQ_SINGLE_DESC_PER_ENTRY,
+                ..LlqDesc::default()
+            }
+        );
+        assert_eq!(s.max_depth, 512);
+        // 256-byte entries are bounded by the wide depth, or half the depth when none is given.
+        let wide = LlqDesc {
+            entry_size_recommended: admin::LLQ_ENTRY_SIZE_256B as u8,
+            ..offer
+        };
+        let wide_set = choose_llq(&wide, true).expect("usable");
+        assert_eq!(llq_settings(&wide_set, &wide).max_depth, 256);
+        let wide = LlqDesc {
+            dev_llq_max_wide_llq_depth: 128,
+            ..wide
+        };
+        assert_eq!(llq_settings(&wide_set, &wide).max_depth, 128);
         let host_only = LlqDesc {
             supported_modes: admin::LLQ_MODE_HOST_LLQ_BIT,
             ..offer
         };
-        assert!(choose_llq(&host_only).is_none());
+        assert!(choose_llq(&host_only, true).is_none());
         let no_header = LlqDesc {
             header_location_ctrl_supported: admin::LLQ_HEADER_RING,
             ..offer
         };
-        assert!(choose_llq(&no_header).is_none());
+        assert!(choose_llq(&no_header, true).is_none());
     }
 
     #[test]

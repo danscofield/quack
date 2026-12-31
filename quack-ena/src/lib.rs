@@ -26,6 +26,9 @@ mod diag;
 pub mod device;
 pub mod hal;
 pub mod io;
+pub mod msix;
+#[cfg(feature = "ena-probe")]
+mod probe;
 pub mod queue;
 pub mod regs;
 pub mod wire;
@@ -40,6 +43,7 @@ pub use device::{
     QueuePairInfo, RingInfo, RssInfo,
 };
 pub use hal::{DmaBuf, Hal, Instant};
+pub use msix::MsixInfo;
 pub use queue::{ENA_POLL_BUDGET, EnaCounters, QueuePair, RxQueueState, TxFull};
 
 /// Initialization failure reported to the `Kernel_Runtime`.

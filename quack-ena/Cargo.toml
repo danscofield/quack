@@ -16,3 +16,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [features]
 # Software ENA device model (`MockHal`) for host tests and other crates' dev-dependencies.
 mock = []
+# Bring-up probe for the c7g CREATE_CQ investigation: on a CREATE_CQ failure, reset the device and
+# retry the bring-up with other combinations of Linux-driver behaviours (see `probe`). Never enable
+# in production.
+ena-probe = []

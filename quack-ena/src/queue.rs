@@ -14,7 +14,14 @@
 //! Receive: every rx buffer is posted at creation. `poll_rx` hands each completed frame to the
 //! sink, immediately re-posts the same buffer, and rings the doorbell once per batch.
 //!
-//! The LLQ tx-burst limit advertised by newer devices is not enforced.
+//! With the LLQ accel flags the device asks for, the LLQ path follows Linux
+//! (`ena_com_prepare_tx`, `ena_com_is_doorbell_needed`, `ena_com_write_tx_sq_doorbell`):
+//! - `DISABLE_META_CACHING`: every entry starts with a metadata descriptor, followed by the packet
+//!   descriptor (without the first flag, which the metadata descriptor carries).
+//! - `LIMIT_TX_BURST`: no more than the burst budget of entries is written between two SQ
+//!   doorbells. A doorbell resets the budget. Because every frame rings the doorbell, the budget
+//!   is only used up if a frame would not fit, in which case the pending entries are announced
+//!   first.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -25,7 +32,7 @@ use crate::device::{LlqSettings, Placement, QueuePairInfo};
 use crate::hal::{DmaBuf, Hal};
 use crate::io::{
     RX_CDESC_BASE_SIZE, RX_CDESC_L3_CSUM_ERR, RX_CDESC_L4_CSUM_ERR, RX_DESC_SIZE, RxCdescBase,
-    RxDesc, TX_CDESC_PHASE, TX_CDESC_SIZE, TX_DESC_SIZE, TxCdesc, TxDesc,
+    RxDesc, TX_CDESC_PHASE, TX_CDESC_SIZE, TX_DESC_SIZE, TxCdesc, TxDesc, TxMetaDesc,
 };
 use crate::regs::{BAR_LLQ, BAR_REGS, Caps};
 use crate::wire::Wire;
@@ -111,6 +118,39 @@ fn read_cq<const N: usize>(ring: &DmaBuf, entry_bytes: usize, slot: usize) -> [u
     }
 }
 
+/// LLQ entries that may be written between two SQ doorbells (`LIMIT_TX_BURST`), as Linux tracks
+/// in `entries_in_tx_burst_left`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TxBurst {
+    /// Entries allowed per burst; zero means no limit.
+    max: u16,
+    left: u16,
+}
+
+impl TxBurst {
+    pub(crate) fn new(max: u16) -> Self {
+        Self { max, left: max }
+    }
+
+    /// True if `entries` more entries would exceed the budget, so the doorbell must be rung first
+    /// (`ena_com_is_doorbell_needed`).
+    pub(crate) fn doorbell_needed(self, entries: u16) -> bool {
+        self.max != 0 && entries > self.left
+    }
+
+    /// Account for `entries` written to the device.
+    pub(crate) fn consume(&mut self, entries: u16) {
+        if self.max != 0 {
+            self.left = self.left.saturating_sub(entries);
+        }
+    }
+
+    /// A doorbell was rung: a new burst starts (`ena_com_write_tx_sq_doorbell`).
+    pub(crate) fn doorbell_rung(&mut self) {
+        self.left = self.max;
+    }
+}
+
 #[derive(Debug)]
 struct LlqTx {
     entry_size: usize,
@@ -118,6 +158,9 @@ struct LlqTx {
     /// BAR2 offset of the descriptor ring.
     offset: usize,
     bounce: Vec<u8>,
+    /// Every entry starts with a metadata descriptor (`DISABLE_META_CACHING`).
+    meta: bool,
+    burst: TxBurst,
 }
 
 #[derive(Debug)]
@@ -130,6 +173,8 @@ struct TxQueue {
     doorbell: usize,
     /// Entries submitted, free-running.
     tail: u16,
+    /// Tail value of the last doorbell.
+    doorbell_tail: u16,
     /// Completions consumed, free-running.
     cq_head: u32,
     pool: DmaBuf,
@@ -191,6 +236,10 @@ impl QueueIo {
                 descs_before_header: usize::from(l.descs_before_header),
                 offset: t.llq_descriptors_offset as usize,
                 bounce: vec![0; usize::from(l.entry_size)],
+                // The settings only enable the metadata descriptor with two or more descriptors
+                // before the header, so it shares the first entry with the packet descriptor.
+                meta: l.disable_meta_caching && l.descs_before_header >= 2,
+                burst: TxBurst::new(l.max_entries_in_tx_burst),
             }),
             _ => None,
         };
@@ -202,6 +251,7 @@ impl QueueIo {
             depth: t.depth,
             doorbell: t.sq_doorbell,
             tail: 0,
+            doorbell_tail: 0,
             cq_head: 0,
             pool: crate::device::alloc_dma(hal, caps, tx_buffers * tx_slot, 4096)?,
             slot_size: tx_slot,
@@ -370,29 +420,49 @@ impl<H: Hal> QueuePair<'_, H> {
             // exclusively ours while its ID is not on the free list.
             unsafe { core::ptr::copy_nonoverlapping(rest.as_ptr(), slot_virt, rest.len()) };
         }
+        let meta = q.llq.as_ref().is_some_and(|l| l.meta);
         let desc = TxDesc::new(
             id,
             rest.len() as u16,
             if rest.is_empty() { 0 } else { slot_phys },
             pushed.len() as u8,
-            true,
+            // The metadata descriptor carries the first flag when there is one.
+            !meta,
             true,
             true,
             phase,
         );
         if let Some(l) = &mut q.llq {
+            if l.burst.doorbell_needed(1) && q.tail != q.doorbell_tail {
+                // The next entry would exceed the burst: announce what is queued first.
+                hal.barrier_write();
+                hal.mmio_write32(BAR_REGS, q.doorbell, u32::from(q.tail));
+                q.doorbell_tail = q.tail;
+                l.burst.doorbell_rung();
+            }
             l.bounce.fill(0);
-            desc.write_to(&mut l.bounce);
+            let desc_at = if l.meta {
+                TxMetaDesc::new(phase).write_to(&mut l.bounce);
+                TX_DESC_SIZE
+            } else {
+                0
+            };
+            desc.write_to(&mut l.bounce[desc_at..]);
             let h = l.descs_before_header * TX_DESC_SIZE;
             l.bounce[h..h + pushed.len()].copy_from_slice(pushed);
             hal.barrier_write();
             hal.mmio_write_block(BAR_LLQ, l.offset + ring_slot * l.entry_size, &l.bounce);
+            l.burst.consume(1);
         } else if let Some(ring) = &q.sq_ring {
             write_ring::<_, TX_DESC_SIZE>(ring, TX_DESC_SIZE, ring_slot, &desc);
         }
         q.tail = q.tail.wrapping_add(1);
         hal.barrier_write();
         hal.mmio_write32(BAR_REGS, q.doorbell, u32::from(q.tail));
+        q.doorbell_tail = q.tail;
+        if let Some(l) = &mut q.llq {
+            l.burst.doorbell_rung();
+        }
         Ok(())
     }
 
@@ -647,5 +717,177 @@ mod tests {
         }
         assert_eq!(q.poll_tx_completions(3), 3);
         assert_eq!(q.poll_tx_completions(3), 1);
+    }
+
+    fn c7g_dev(burst_bytes: u16) -> (MockHal, EnaDevice<MockHal>) {
+        let hal = MockHal::with_config(MockConfig {
+            c7g_cq_rule: Some(crate::mock::C7gCqRule::ReferenceHandshake),
+            llq_accel: crate::admin::LLQ_ACCEL_DISABLE_META_CACHING
+                | crate::admin::LLQ_ACCEL_LIMIT_TX_BURST,
+            llq_dev_burst_bytes: burst_bytes,
+            ..MockConfig::default()
+        });
+        let pci = PciFunction {
+            vendor_id: regs::PCI_VENDOR_AMAZON,
+            device_id: 0xec20,
+            has_llq_bar: true,
+            ..PciFunction::default()
+        };
+        let cfg = EnaConfig {
+            queue_pairs: 1,
+            queue_depth: 8,
+            mtu: 1500,
+            prefer_llq: true,
+        };
+        let d = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
+        (hal, d)
+    }
+
+    /// `DISABLE_META_CACHING`: every packet, including repeats of the same kind and laps of the
+    /// ring, starts its LLQ entry with a metadata descriptor and the packet descriptor follows
+    /// without the first flag.
+    #[test]
+    fn llq_sends_a_meta_descriptor_with_every_packet() {
+        let (hal, mut d) = c7g_dev(512);
+        let entry = 256;
+        let mut q = d.queue_pair(0);
+        let depth = usize::from(q.io.tx.depth);
+        // More than two laps of the 8-entry ring.
+        let frames: Vec<Vec<u8>> = (0..2 * depth + 3).map(|i| frame(60 + i * 7, i as u8)).collect();
+        for (i, f) in frames.iter().enumerate() {
+            q.try_send(f).expect("send");
+            assert_eq!(q.poll_tx_completions(ENA_POLL_BUDGET), 1);
+            let slot = i % depth;
+            let mem = hal.llq_memory();
+            let e = &mem[slot * entry..(slot + 1) * entry];
+            let phase = (i / depth) % 2 == 0;
+            let meta = crate::io::TxMetaDesc::read_from(&e[..16]);
+            assert!(meta.is_plain_meta() && meta.phase() == phase, "packet {i}: {meta:?}");
+            let desc = TxDesc::read_from(&e[16..32]);
+            assert!(
+                !desc.first() && desc.last() && desc.comp_req() && !desc.is_meta(),
+                "packet {i}: {desc:?}"
+            );
+            assert_eq!(desc.phase(), phase);
+        }
+        assert_eq!(hal.tx_rule_faults(), crate::mock::TxRuleFaults::default());
+        let wire: Vec<Vec<u8>> = hal.take_wire_frames().into_iter().map(|(_, f)| f).collect();
+        assert_eq!(wire, frames);
+        assert_eq!(d.counters().tx_frames, frames.len() as u64);
+    }
+
+    /// A tx path that skips the metadata descriptor is refused by a device that enabled the flag.
+    #[test]
+    fn device_refuses_packets_without_meta_descriptor() {
+        let (hal, mut d) = c7g_dev(512);
+        let mut q = d.queue_pair(0);
+        q.io.tx.llq.as_mut().expect("llq").meta = false;
+        q.try_send(&frame(100, 1)).expect("send");
+        assert_eq!(q.poll_tx_completions(ENA_POLL_BUDGET), 1);
+        assert_eq!(hal.tx_rule_faults().meta, 1);
+        assert!(hal.take_wire_frames().is_empty());
+        assert_eq!(d.counters().tx_errors, 1);
+    }
+
+    /// `LIMIT_TX_BURST`: with a 512 B burst and 256 B entries the budget is 2 entries, and no
+    /// doorbell ever releases more than the budget.
+    #[test]
+    fn llq_doorbells_stay_inside_the_burst_budget() {
+        let (hal, mut d) = c7g_dev(512);
+        let mut q = d.queue_pair(0);
+        assert_eq!(q.io.tx.llq.as_ref().expect("llq").burst, TxBurst::new(2));
+        for i in 0..40 {
+            q.try_send(&frame(60 + i, 1)).expect("send");
+            q.poll_tx_completions(ENA_POLL_BUDGET);
+        }
+        assert_eq!(hal.tx_rule_faults(), crate::mock::TxRuleFaults::default());
+        assert!(hal.max_entries_per_doorbell() <= 2);
+        assert_eq!(hal.take_wire_frames().len(), 40);
+        // A doorbell resets the budget, as in `ena_com_write_tx_sq_doorbell`.
+        assert_eq!(q.io.tx.llq.as_ref().expect("llq").burst, TxBurst::new(2));
+    }
+
+    /// When the budget is used up and entries are waiting, the doorbell is rung before the next
+    /// entry is written (`ena_com_is_doorbell_needed`), so no doorbell releases more than the
+    /// budget.
+    #[test]
+    fn exhausted_burst_budget_rings_the_doorbell_first() {
+        let (hal, mut d) = c7g_dev(512);
+        let mut q = d.queue_pair(0);
+        q.try_send(&frame(60, 1)).expect("send");
+        let before = hal.tx_doorbells();
+        assert_eq!(before, [(0, 1, 1)]);
+        // Pretend the last entry was not announced and the budget is spent.
+        q.io.tx.doorbell_tail = 0;
+        q.io.tx.llq.as_mut().expect("llq").burst.left = 0;
+        q.try_send(&frame(61, 2)).expect("send");
+        // First a doorbell for the pending tail, then the doorbell of the new entry.
+        let after = hal.tx_doorbells();
+        assert_eq!(after[1..], [(0, 1, 0), (0, 2, 1)]);
+        assert_eq!(hal.tx_rule_faults(), crate::mock::TxRuleFaults::default());
+    }
+
+    /// A device refuses the entries a driver writes beyond the burst between two doorbells.
+    #[test]
+    fn device_refuses_entries_beyond_its_burst() {
+        let (hal, mut d) = c7g_dev(256);
+        let mut q = d.queue_pair(0);
+        assert_eq!(q.io.tx.llq.as_ref().expect("llq").burst, TxBurst::new(1));
+        // Lose the first doorbell (rung on a register the device ignores), so the next doorbell
+        // releases two entries against a one-entry burst.
+        let real = q.io.tx.doorbell;
+        q.io.tx.doorbell = 0x3000;
+        q.try_send(&frame(60, 1)).expect("send");
+        q.io.tx.doorbell = real;
+        q.try_send(&frame(61, 2)).expect("send");
+        assert_eq!(hal.tx_rule_faults().burst, 1);
+        assert_eq!(hal.take_wire_frames().len(), 1, "the second entry was refused");
+        assert_eq!(hal.max_entries_per_doorbell(), 2);
+    }
+
+    #[test]
+    fn burst_budget_accounting() {
+        let mut b = TxBurst::new(2);
+        assert!(!b.doorbell_needed(1));
+        b.consume(1);
+        assert!(!b.doorbell_needed(1));
+        b.consume(1);
+        assert!(b.doorbell_needed(1));
+        b.doorbell_rung();
+        assert!(!b.doorbell_needed(2) && b.doorbell_needed(3));
+        // No limit.
+        let mut u = TxBurst::new(0);
+        u.consume(100);
+        assert!(!u.doorbell_needed(100));
+    }
+
+    /// Host-memory tx (t4g, or LLQ declined) never sends metadata descriptors and keeps the first
+    /// flag on the packet descriptor.
+    #[test]
+    fn host_tx_is_unchanged_by_the_accel_flags() {
+        let hal = MockHal::with_config(MockConfig {
+            llq_accel: crate::admin::LLQ_ACCEL_DISABLE_META_CACHING
+                | crate::admin::LLQ_ACCEL_LIMIT_TX_BURST,
+            llq_dev_burst_bytes: 512,
+            ..MockConfig::default()
+        });
+        let pci = PciFunction {
+            vendor_id: regs::PCI_VENDOR_AMAZON,
+            device_id: 0xec20,
+            has_llq_bar: true,
+            ..PciFunction::default()
+        };
+        let cfg = EnaConfig { queue_pairs: 1, queue_depth: 8, mtu: 1500, prefer_llq: false };
+        let mut d = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
+        let ring = d.queue_infos()[0].tx.sq_ring.expect("host ring");
+        let mut q = d.queue_pair(0);
+        assert!(q.io.tx.llq.is_none());
+        q.try_send(&frame(100, 5)).expect("send");
+        // SAFETY: `ring` is the live SQ ring; slot 0 holds the first descriptor.
+        let raw = unsafe { core::slice::from_raw_parts(ring.virt, TX_DESC_SIZE) };
+        let t = TxDesc::read_from(raw);
+        assert!(t.first() && t.last() && !t.is_meta());
+        assert_eq!(hal.take_wire_frames().len(), 1);
+        assert!(hal.llq_enabled().is_none());
     }
 }

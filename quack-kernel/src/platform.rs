@@ -173,6 +173,20 @@ pub fn pci_config_read32(bus: u8, dev: u8, func: u8, off: u16) -> Option<u32> {
     let ecam = unsafe { Ecam::new(w.base, w.start_bus) };
     Some(pci::ConfigSpace::read32(&ecam, bus, dev, func, off))
 }
+/// Writes a dword of PCI configuration space (`off` a multiple of 4 below 4096).
+///
+/// Returns false when no ECAM window covers `bus`. Writing the command/status dword at offset 4
+/// with status bits set clears them (write-one-to-clear), so write zeros there.
+#[must_use]
+pub fn pci_config_write32(bus: u8, dev: u8, func: u8, off: u16, val: u32) -> bool {
+    let Some(w) = state().and_then(|s| s.acpi.ecam_regions().iter().find(|w| (w.start_bus..=w.end_bus).contains(&bus))) else {
+        return false;
+    };
+    // SAFETY: `init` mapped every ECAM window as device memory.
+    let ecam = unsafe { Ecam::new(w.base, w.start_bus) };
+    pci::ConfigSpace::write32(&ecam, bus, dev, func, off, val);
+    true
+}
 /// The PSCI conduit reported by the FADT.
 #[must_use]
 pub fn conduit() -> Option<Conduit> {

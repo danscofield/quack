@@ -207,10 +207,14 @@ pub mod target {
     }
 
     /// [`Hal`] over mapped PCI BARs, the kernel DMA allocator, and the architectural timer.
+    ///
+    /// Every memory BAR of the function is mapped, because the MSI-X table and PBA sit in a BAR
+    /// named by the capability (BAR1 on the Graviton ENA functions seen so far).
     #[derive(Clone, Copy, Debug)]
     pub struct TargetHal {
-        bar0: Window,
-        bar2: Window,
+        bars: [Window; 6],
+        /// PCI address of the ENA function, for configuration space access.
+        bdf: (u8, u8, u8),
     }
 
     fn fatal(args: fmt::Arguments<'_>) -> ! {
@@ -220,9 +224,8 @@ pub mod target {
 
     impl TargetHal {
         fn window(&self, bar: u8, off: usize, n: usize) -> u64 {
-            let w = match bar {
-                regs::BAR_REGS => self.bar0,
-                regs::BAR_LLQ => self.bar2,
+            let w = match self.bars.get(usize::from(bar)) {
+                Some(w) if w.len != 0 => *w,
                 _ => fatal(format_args!("ENA access to unmapped BAR{bar}")),
             };
             let end = (off as u64).checked_add(n as u64);
@@ -272,6 +275,22 @@ pub mod target {
             }
             // SAFETY: barrier only.
             unsafe { asm!("dsb st", options(nostack, preserves_flags)) };
+        }
+
+        fn pci_config_read32(&self, off: u16) -> u32 {
+            let (b, d, f) = self.bdf;
+            platform::pci_config_read32(b, d, f, off).unwrap_or(u32::MAX)
+        }
+
+        fn pci_config_write32(&self, off: u16, v: u32) {
+            let (b, d, f) = self.bdf;
+            if !platform::pci_config_write32(b, d, f, off, v) {
+                fatal(format_args!("no ECAM window covers PCI bus {b}"));
+            }
+        }
+
+        fn bar_size(&self, bar: u8) -> u64 {
+            self.bars.get(usize::from(bar)).map_or(0, |w| w.len)
         }
 
         fn dma_alloc(&self, len: usize, align: usize) -> DmaBuf {
@@ -416,8 +435,19 @@ pub mod target {
             fatal(format_args!("no ECAM window covers PCI bus {}", d.bus));
         }
         log_pci(&d, "enabled");
-        let hal = TargetHal { bar0: map_bar(&d, regs::BAR_REGS), bar2: map_bar(&d, regs::BAR_LLQ) };
-        if hal.bar0.len == 0 {
+        let mut bars = [Window::default(); 6];
+        bars[usize::from(regs::BAR_REGS)] = map_bar(&d, regs::BAR_REGS);
+        bars[usize::from(regs::BAR_LLQ)] = map_bar(&d, regs::BAR_LLQ);
+        // The other memory BARs (MSI-X table and PBA) are mapped when they are usable; an
+        // unassigned one only means the driver cannot use MSI-X there.
+        for idx in (0..6u8).filter(|i| *i != regs::BAR_REGS && *i != regs::BAR_LLQ) {
+            let b = d.bars[usize::from(idx)];
+            if b.size != 0 && b.base != 0 && !b.is_io && map_device(b.base, b.size).is_ok() {
+                bars[usize::from(idx)] = Window { base: b.base, len: b.size };
+            }
+        }
+        let hal = TargetHal { bars, bdf: (d.bus, d.dev, d.func) };
+        if hal.bars[usize::from(regs::BAR_REGS)].len == 0 {
             fatal(format_args!("ENA function {:02x}:{:02x}.{} has no register BAR", d.bus, d.dev, d.func));
         }
         match EnaDevice::probe_with(hal, pci_function(&d), EnaConfig { queue_pairs, ..EnaConfig::default() }) {
