@@ -4,7 +4,10 @@
 //! its slot, which is why the slots can live in a `static`.
 use crate::app::{log, stats};
 use crate::device::CoreNic;
-use crate::stats::{ENA_NAMES, LOG_DROPPED, Mirror, MirrorSet, NET_NAMES, ena_values, net_values};
+use crate::stats::{
+    ENA_NAMES, IRQ_NAMES, LOG_DROPPED, Mirror, MirrorSet, NET_NAMES, ena_values, irq_heartbeat_suffix, irq_values, net_values,
+};
+use quack_kernel::executor::IDLE;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -15,7 +18,7 @@ use crate::drain::{DrainList, Drainable};
 use quack_kernel::percpu::MAX_CORES;
 use quack_kernel::platform;
 use quack_kernel::runtime::NetPoller;
-use quack_net::{Instant, Lease, NetStack, SharedStack};
+use quack_net::{Instant, Lease, NetDevice, NetStack, SharedStack};
 use std::sync::{Mutex, PoisonError};
 
 /// The address core 0 obtained from DHCP. Other cores adopt it, since RSS spreads clients over
@@ -49,6 +52,7 @@ pub struct CoreState {
     stack: SharedStack<CoreNic>,
     net: MirrorSet<9>,
     ena: MirrorSet<6>,
+    irq: MirrorSet<11>,
     log_dropped: Option<Mirror>,
     last_rx: u64,
     last_tx: u64,
@@ -105,6 +109,7 @@ pub fn install(core: usize, cores: usize, device: CoreNic) {
         stack: Rc::new(RefCell::new(stack)),
         net: MirrorSet::new(reg, &NET_NAMES),
         ena: MirrorSet::new(reg, &ENA_NAMES),
+        irq: MirrorSet::new(reg, &IRQ_NAMES),
         // The logger is shared, so only one core mirrors its counter.
         log_dropped: (core == 0).then(|| Mirror::new(reg, LOG_DROPPED)),
         last_rx: 0,
@@ -149,6 +154,8 @@ impl CoreState {
         if let Some(d) = driver {
             self.ena.sync(ena_values(&d));
         }
+        let idle = IDLE[self.core].counters();
+        self.irq.sync(irq_values(&idle));
         if let Some(m) = &mut self.log_dropped {
             m.sync(log().dropped_counter().load(Ordering::Relaxed));
         }
@@ -161,13 +168,14 @@ impl CoreState {
             log().info(
                 "net",
                 format_args!(
-                    "core {}: polls {}, net rx {} tx {}, tcp {}; {}",
+                    "core {}: polls {}, net rx {} tx {}, tcp {}; {}{}",
                     self.core,
                     self.polls,
                     counters.rx_frames,
                     counters.tx_frames,
                     self.drain.open_tcp(),
-                    rx.as_deref().unwrap_or("no driver state")
+                    rx.as_deref().unwrap_or("no driver state"),
+                    irq_heartbeat_suffix(IDLE[self.core].mode(), &idle)
                 ),
             );
         }
@@ -226,5 +234,11 @@ impl NetPoller for Poller {
     }
     fn next_deadline_us(&self, core: usize) -> Option<u64> {
         with_core(core, |st| st.next_deadline_us).flatten()
+    }
+    fn open_connections(&self, core: usize) -> usize {
+        with_core(core, |st| st.open).unwrap_or(0)
+    }
+    fn arm_interrupt(&self, core: usize) {
+        with_core(core, |st| st.stack.borrow_mut().device_mut().arm_irq());
     }
 }

@@ -20,7 +20,8 @@ if ! command -v zig >/dev/null 2>&1; then
 fi
 
 # zig wants its own target syntax; drop the clang-style `--target`/`-target` that cc-rs and
-# CMake pass, and select aarch64-linux-musl.
+# CMake pass, and select aarch64-linux-musl. Older CMake on macOS also adds `-arch`,
+# `-isysroot`, and `-mmacosx-version-min`, which zig rejects for a Linux target.
 for _tool in cc c++; do
     cat >"$_quack_dir/zig-$_tool" <<EOF
 #!/bin/sh
@@ -30,7 +31,8 @@ for a in "\$@"; do
     if [ \$skip = 1 ]; then skip=0; continue; fi
     case "\$a" in
         --target=*|-target=*) ;;
-        -target|--target) skip=1 ;;
+        -target|--target|-arch|-isysroot) skip=1 ;;
+        -mmacosx-version-min=*) ;;
         *) set -- "\$@" "\$a" ;;
     esac
 done

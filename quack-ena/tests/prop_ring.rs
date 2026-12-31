@@ -50,6 +50,7 @@ proptest! {
             queue_depth: 1 << depth_log2,
             mtu: 1500,
             prefer_llq: llq,
+            msi_address: None,
         };
         let mut dev = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
         let mut q = dev.queue_pair(0);

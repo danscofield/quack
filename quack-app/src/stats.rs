@@ -4,7 +4,11 @@
 //! after every poll; the mirror adds only the change since the previous call, so the
 //! registry value is the sum over all cores.
 use quack_counters::{Counter, StatsRegistry};
+use alloc::string::String;
+use core::fmt::Write;
 use quack_ena::EnaCounters;
+use quack_kernel::executor::IdleCounters;
+use quack_kernel::irqmode::IrqMode;
 use quack_net::NetCounters;
 
 /// Registry names of the network stack counters, in [`net_values`] order.
@@ -22,6 +26,20 @@ pub const NET_NAMES: [&str; 9] = [
 /// Registry names of the ENA driver counters, in [`ena_values`] order.
 pub const ENA_NAMES: [&str; 6] =
     ["ena_tx_frames", "ena_rx_frames", "ena_tx_dropped", "ena_rx_dropped", "ena_tx_errors", "ena_rx_errors"];
+/// Registry names of the idle and interrupt counters, in [`irq_values`] order.
+pub const IRQ_NAMES: [&str; 11] = [
+    "irq_wakes",
+    "irq_spurious",
+    "irq_rearms",
+    "irq_rearm_races",
+    "irq_watchdog_hits",
+    "spin_turns",
+    "spin_hits",
+    "spin_misses",
+    "parks",
+    "sleeps",
+    "timer_wakes",
+];
 /// Registry name of the logger's rate-limit drop counter.
 pub const LOG_DROPPED: &str = "log_dropped";
 
@@ -36,6 +54,37 @@ pub fn ena_values(c: &EnaCounters) -> [u64; 6] {
     [c.tx_frames, c.rx_frames, c.tx_dropped, c.rx_dropped, c.tx_errors, c.rx_errors]
 }
 
+/// Idle counters as an array matching [`IRQ_NAMES`].
+#[must_use]
+pub fn irq_values(c: &IdleCounters) -> [u64; 11] {
+    [
+        c.irq_wakes,
+        c.irq_spurious,
+        c.rearms,
+        c.rearm_races,
+        c.watchdog_hits,
+        c.spin_turns,
+        c.spin_hits,
+        c.spin_misses,
+        c.parks,
+        c.sleeps,
+        c.timer_wakes,
+    ]
+}
+/// The text appended to the end of the heartbeat line: the mode and the idle counters.
+///
+/// The prefix of the line (`core N: polls P ... qQ rx R`) is left untouched, because the
+/// validation script matches it.
+#[must_use]
+pub fn irq_heartbeat_suffix(mode: IrqMode, c: &IdleCounters) -> String {
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "; irq {mode} wakes {} spurious {} rearms {}/{} spin {}/{} sleeps {} wd {}",
+        c.irq_wakes, c.irq_spurious, c.rearms, c.rearm_races, c.spin_hits, c.spin_misses, c.sleeps, c.watchdog_hits
+    );
+    s
+}
 /// A registry counter fed from a source that reports absolute values.
 #[derive(Debug)]
 pub struct Mirror {

@@ -475,6 +475,16 @@ pub struct MtuDesc {
 }
 wire_struct!(MtuDesc, 4);
 
+/// `GET_FEATURE(INTERRUPT_MODERATION)` payload (`ena_admin_feature_intr_moder_desc`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IntrModerDesc {
+    /// Microseconds per unit of the delay fields of the CQ unmask register. 0 means 1.
+    pub intr_delay_resolution: u16,
+    pub reserved: u16,
+}
+wire_struct!(IntrModerDesc, 4);
+
 /// `SET_FEATURE(HOST_ATTR_CONFIG)` payload (`ena_admin_set_feature_host_attr_desc`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

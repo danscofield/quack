@@ -1,0 +1,31 @@
+# Configuration for the QEMU smoke test (`cargo test -p xtask --test qemu_smoke`).
+# Port 8443 so QEMU's user-mode network can forward it from an unprivileged host port.
+[server]
+port = 8443
+max_connections = 64
+idle_timeout_secs = 30
+retry = true
+
+[tcp]
+enabled = true
+[tls]
+dev_self_signed = true
+
+[content]
+dir = "site"
+
+[log]
+lines_per_second = 200
+
+# The root `/` may only be used by a single module, so static content lives under `/site`.
+[[module]]
+name = "static"
+crate = "quack-static"
+mount = "/site"
+
+[[module]]
+name = "stats"
+crate = "quack-stats"
+mount = "/_quack"
+[net]
+interrupts = "auto"

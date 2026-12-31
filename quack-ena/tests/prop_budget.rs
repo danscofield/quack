@@ -24,6 +24,7 @@ fn dev(llq: bool, auto_tx: bool) -> (MockHal, EnaDevice<MockHal>) {
         queue_depth: DEPTH,
         mtu: 1500,
         prefer_llq: llq,
+        msi_address: None,
     };
     let d = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
     (hal, d)

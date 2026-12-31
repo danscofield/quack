@@ -77,4 +77,10 @@ impl NetDevice for CoreNic {
     fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
         self.0.poll_rx(budget, sink)
     }
+    fn irq_capable(&self) -> bool {
+        self.0.irq_capable()
+    }
+    fn arm_irq(&mut self) {
+        self.0.arm_irq();
+    }
 }

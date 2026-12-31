@@ -15,7 +15,9 @@ use quack_counters::StatsRegistry;
 use quack_http3::{QuicConfig, QuicServer, TlsCredentials};
 use quack_https::{AltSvc, TcpServer, TcpServerConfig};
 use quack_kernel::console::CONSOLE;
+use quack_kernel::executor::IDLE;
 use quack_kernel::fault::halt;
+use quack_kernel::irq;
 use quack_kernel::percpu::MAX_CORES;
 use quack_kernel::platform;
 use quack_kernel::rng::KernelRng;
@@ -131,6 +133,9 @@ fn per_core_init(core: usize) {
     let devices = &global().devices;
     if let Some(dev) = devices.get(core).and_then(TakeOnce::take) {
         poller::install(core, devices.len(), dev);
+        // Only cores that own a queue pair attach an LPI; the rest stay in their default poll mode.
+        // IRQs are still masked here, before the core's first idle turn.
+        IDLE[core].set_mode(irq::attach_core(core));
     }
 }
 
@@ -142,7 +147,7 @@ fn root(core: usize) -> RootFuture {
 #[cfg(not(feature = "qemu"))]
 fn init_devices(cores: usize, log: &Logger) -> Vec<TakeOnce<CoreNic>> {
     use quack_kernel::nic::{SharedEna, target::init_device};
-    let shared: &'static SharedEna<_> = Box::leak(Box::new(SharedEna::new(init_device(cores))));
+    let shared: &'static SharedEna<_> = Box::leak(Box::new(SharedEna::new(init_device(cores, config::NET_INTERRUPTS))));
     // One queue pair per core, and no more than the cores that can run.
     let n = shared.queue_count().min(cores);
     log.info("ena", format_args!("mac {:02x?}, {n} queue pair(s) in use", shared.mac()));

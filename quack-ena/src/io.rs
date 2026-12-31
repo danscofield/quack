@@ -179,11 +179,8 @@ impl TxMetaDesc {
     /// is enabled.
     #[must_use]
     pub const fn new(phase: bool) -> Self {
-        let mut len_ctrl = TX_META_DESC
-            | TX_META_EXT_VALID
-            | TX_META_ETH_META_TYPE
-            | TX_META_STORE
-            | TX_FIRST;
+        let mut len_ctrl =
+            TX_META_DESC | TX_META_EXT_VALID | TX_META_ETH_META_TYPE | TX_META_STORE | TX_FIRST;
         if phase {
             len_ctrl |= TX_PHASE;
         }
@@ -198,9 +195,7 @@ impl TxMetaDesc {
     /// True if the descriptor has the layout [`TxMetaDesc::new`] builds, with any phase.
     #[must_use]
     pub const fn is_plain_meta(&self) -> bool {
-        self.len_ctrl & !TX_PHASE == Self::new(false).len_ctrl
-            && self.word1 == 0
-            && self.word2 == 0
+        self.len_ctrl & !TX_PHASE == Self::new(false).len_ctrl && self.word1 == 0 && self.word2 == 0
     }
 
     /// Phase bit.
@@ -353,11 +348,74 @@ pub const INTR_TX_DELAY_SHIFT: u32 = 15;
 pub const INTR_TX_DELAY_MASK: u32 = 0x7fff << 15;
 pub const INTR_UNMASK: u32 = 1 << 30;
 pub const INTR_NO_MODERATION_UPDATE: u32 = 1 << 31;
+/// Encode the CQ interrupt unmask register (`ena_eth_io_intr_reg`). Delays are in device
+/// moderation units and are truncated to their 15-bit fields.
+#[must_use]
+pub const fn intr_control(
+    rx_delay: u32,
+    tx_delay: u32,
+    unmask: bool,
+    no_moderation_update: bool,
+) -> u32 {
+    (rx_delay & INTR_RX_DELAY_MASK)
+        | ((tx_delay << INTR_TX_DELAY_SHIFT) & INTR_TX_DELAY_MASK)
+        | if unmask { INTR_UNMASK } else { 0 }
+        | if no_moderation_update {
+            INTR_NO_MODERATION_UPDATE
+        } else {
+            0
+        }
+}
 
+/// Linux `ENA_INTR_INITIAL_RX_INTERVAL_USECS`.
+pub const INTR_INITIAL_RX_USECS: u32 = 20;
+/// Linux `ENA_INTR_INITIAL_TX_INTERVAL_USECS`.
+pub const INTR_INITIAL_TX_USECS: u32 = 64;
+/// The unmask register value Linux writes on its first unmask: the initial rx and tx intervals
+/// in units of `resolution` microseconds (0 is treated as 1), moderation update included.
+#[must_use]
+pub const fn intr_control_linux_initial(resolution: u16) -> u32 {
+    let res = if resolution == 0 {
+        1
+    } else {
+        resolution as u32
+    };
+    intr_control(
+        INTR_INITIAL_RX_USECS / res,
+        INTR_INITIAL_TX_USECS / res,
+        true,
+        false,
+    )
+}
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn linux_initial_value_divides_by_resolution() {
+        assert_eq!(
+            intr_control_linux_initial(1),
+            intr_control(20, 64, true, false)
+        );
+        assert_eq!(intr_control_linux_initial(0), intr_control_linux_initial(1));
+        assert_eq!(
+            intr_control_linux_initial(2),
+            intr_control(10, 32, true, false)
+        );
+        assert_eq!(intr_control_linux_initial(1) & INTR_NO_MODERATION_UPDATE, 0);
+    }
+    #[test]
+    fn intr_control_encodes_fields() {
+        assert_eq!(intr_control(0, 0, true, true), 0xC000_0000);
+        assert_eq!(intr_control(0, 0, false, false), 0);
+        assert_eq!(intr_control(0x7fff, 0, false, false), 0x7fff);
+        assert_eq!(intr_control(0, 0x7fff, false, false), 0x3fff_8000);
+        assert_eq!(
+            intr_control(0xffff_ffff, 0xffff_ffff, false, false),
+            0x3fff_ffff
+        );
+        assert_eq!(intr_control(1, 2, true, false), 1 | (2 << 15) | (1 << 30));
+    }
     #[test]
     fn tx_desc_fields_round_trip() {
         let d = TxDesc::new(

@@ -48,9 +48,9 @@ fn main() {
 }
 
 fn render_config(path: &Path) -> String {
-    let (port, max_conn, idle, retry, lps, tcp) = if path.is_file() {
+    let (port, max_conn, idle, retry, lps, tcp, net) = if path.is_file() {
         let c = quack_config::BuildConfig::load(path).unwrap_or_else(|e| panic!("{e}"));
-        (c.server.port, u64::from(c.server.max_connections), c.server.idle_timeout.as_secs(), c.server.retry, c.log_lines_per_second, c.tcp)
+        (c.server.port, u64::from(c.server.max_connections), c.server.idle_timeout.as_secs(), c.server.retry, c.log_lines_per_second, c.tcp, c.net)
     } else {
         // Same defaults as `quack_config` uses for an absent `[tcp]` table and `server` values.
         let tcp = quack_config::TcpConfig {
@@ -65,7 +65,11 @@ fn render_config(path: &Path) -> String {
             alt_svc: true,
             alt_svc_max_age_secs: 86400,
         };
-        (443, 10_000, 30, true, 200, tcp)
+        (443, 10_000, 30, true, 200, tcp, quack_config::NetConfig::default())
+    };
+    let interrupts = match net.interrupts {
+        quack_config::InterruptsPolicy::Auto => "auto",
+        quack_config::InterruptsPolicy::Off => "off",
     };
     let mut s = String::new();
     let _ = writeln!(s, "pub const PORT: u16 = {port};");
@@ -83,5 +87,6 @@ fn render_config(path: &Path) -> String {
     let _ = writeln!(s, "pub const TCP_IDLE_TIMEOUT_SECS: u64 = {};", tcp.idle_timeout.as_secs());
     let _ = writeln!(s, "pub const ALT_SVC: bool = {};", tcp.alt_svc);
     let _ = writeln!(s, "pub const ALT_SVC_MAX_AGE_SECS: u32 = {};", tcp.alt_svc_max_age_secs);
+    let _ = writeln!(s, "pub const NET_INTERRUPTS: &str = {interrupts:?};");
     s
 }

@@ -1,0 +1,541 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Create `quack-kernel/src/its.rs` with the pure ITS layer": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886654
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739894457
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740075743
+      }
+    ],
+    "1.5 Add LPI registers and `classify_intid` to `quack-kernel/src/gic.rs`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886751
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739896687
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740076503
+      }
+    ],
+    "2.1 Parse GIC ITS structures (type 0x0F) in `quack-kernel/src/acpi.rs`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886791
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739898393
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740077300
+      }
+    ],
+    "2.2 Create `quack-kernel/src/iort.rs` and absorb the IORT table": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886823
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740178410
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740285562
+      }
+    ],
+    "3.1 Create `quack-kernel/src/irqmode.rs`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886850
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740291428
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740397823
+      }
+    ],
+    "4.1 Implement the governor": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886875
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739900738
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740077800
+      }
+    ],
+    "5.1 Add the unmask register encoder and `QueuePair::arm_interrupt`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886909
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739902723
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740078415
+      }
+    ],
+    "5.2 Add MSI-X routing to `quack-ena`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886936
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740180566
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740286371
+      }
+    ],
+    "5.3 Add the interrupt model to the mock": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886964
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740293278
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740398533
+      }
+    ],
+    "5.4 Add the Linux-initial-interval re-arm variant behind the `ena-probe` feature": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739886996
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740295049
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740399326
+      }
+    ],
+    "6.1 Extend `NetDevice` and implement it for the ENA queue": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887024
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740182328
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740287126
+      }
+    ],
+    "7.1 Add `ItsHw` and `ItsDriver` to `quack-kernel/src/its.rs`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887051
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740184204
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740287593
+      }
+    ],
+    "7.2 Add `FakeIts` for host tests (`quack-kernel/src/its/fake.rs`, `#[cfg(test)]`)": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887082
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740297009
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740399851
+      }
+    ],
+    "9.1 Add `[net] interrupts` to the build configuration": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887106
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740084684
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740173416
+      }
+    ],
+    "9.3 Add `--its on|off` to `cargo xtask qemu`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887133
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740085973
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740174140
+      }
+    ],
+    "9.4 Update decision D7 in `.kiro/specs/quack-unikernel/design.md`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887159
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740087279
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740174519
+      }
+    ],
+    "10. Checkpoint - Pure layers, models, and configuration": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887183
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740403019
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740454321
+      }
+    ],
+    "11.1 Create `quack-kernel/src/irq.rs`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887209
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740459856
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740861580
+      }
+    ],
+    "11.2 Handle LPIs in `platform::irq_entry`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887235
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740865251
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740984293
+      }
+    ],
+    "11.3 Rewrite `runtime::park_once` around `idle_turn`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887264
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740867910
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740985309
+      }
+    ],
+    "12.1 Call the ITS stages from NIC bring-up": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887292
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740870281
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740985806
+      }
+    ],
+    "12.2 Attach each core and publish counters in `quack-app`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887325
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740990140
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741053796
+      }
+    ],
+    "13. Checkpoint - Kernel and application build and tests": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887351
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741056932
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741157462
+      }
+    ],
+    "14.2 Extend `scripts/graviton-validate.sh`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887378
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741160981
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741263352
+      }
+    ],
+    "14.3 Add `scripts/irq-compare.sh`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887416
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741162845
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741264116
+      }
+    ],
+    "14.4 Document the feature in `README.md`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887451
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741164074
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741264762
+      }
+    ],
+    "15. Final checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798739887485
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741267951
+      },
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741329285
+      }
+    ],
+    "1. ITS pure layer and interrupt classification": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740076538
+      }
+    ],
+    "4. Idle governor in `quack-kernel/src/executor.rs`": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740077840
+      }
+    ],
+    "9. Configuration, QEMU option, and decision record": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740174557
+      }
+    ],
+    "2. ACPI MADT ITS entries and IORT": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740285598
+      }
+    ],
+    "6. NIC trait and adapter": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740287161
+      }
+    ],
+    "3. Mode selection": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740397867
+      }
+    ],
+    "5. ENA driver: unmask register, routing, mock interrupt model": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740399460
+      }
+    ],
+    "7. ITS driver against a software ITS": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740399879
+      }
+    ],
+    "11. Kernel glue (bare metal)": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798740985350
+      }
+    ],
+    "12. NIC and application wiring": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741053899
+      }
+    ],
+    "14. Validation tooling and documentation": [
+      {
+        "executionId": "244f101b-fb49-407d-8cbc-4613a57371f5",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798741265012
+      }
+    ]
+  }
+}

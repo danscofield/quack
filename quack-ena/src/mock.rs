@@ -32,9 +32,9 @@ use core::time::Duration;
 
 use crate::InitStep;
 use crate::admin::{
-    self, AcqCommonDesc, AenqFeatureDesc, AqEntry, CreateCqCmd, CreateCqResp,
-    CreateSqCmd, CreateSqResp, DestroyCqCmd, DestroySqCmd, DeviceAttr, FeatCmdHeader, HostAttrDesc,
-    HostInfo, LlqDesc, MmioReadLessResp, MtuDesc, QueueExtFeature, QueueFeature, RssHashFunction,
+    self, AcqCommonDesc, AenqFeatureDesc, AqEntry, CreateCqCmd, CreateCqResp, CreateSqCmd,
+    CreateSqResp, DestroyCqCmd, DestroySqCmd, DeviceAttr, FeatCmdHeader, HostAttrDesc, HostInfo,
+    LlqDesc, MmioReadLessResp, MtuDesc, QueueExtFeature, QueueFeature, RssHashFunction,
     RssIndTable, RssIndTableEntry, feature, opcode, status,
 };
 use crate::hal::{DmaBuf, Hal, Instant};
@@ -205,6 +205,10 @@ struct CqState {
     entry_bytes: usize,
     /// Entries written so far.
     count: u32,
+    /// MSI-X vector from `CREATE_CQ`.
+    vector: u32,
+    /// An unmask register write with the unmask flag arrived and no message was sent since.
+    armed: bool,
 }
 
 #[derive(Debug)]
@@ -242,6 +246,12 @@ pub struct MsixState {
     pub table: Vec<MsixEntry>,
 }
 
+/// One MSI-X message the mock device sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MsiMessage {
+    pub address: u64,
+    pub data: u32,
+}
 /// BAR holding the MSI-X table (at offset 0) and PBA (at [`MSIX_PBA_OFFSET`]).
 pub const MSIX_BAR: u8 = 1;
 /// PBA offset inside [`MSIX_BAR`].
@@ -333,6 +343,14 @@ struct DeviceState {
     pci_command: u32,
     msix_control: u32,
     msix_table: Vec<u32>,
+    /// Pending bits of the MSI-X PBA (vectors 0..64).
+    msix_pba: u64,
+    /// Messages sent and not yet taken.
+    msi_sent: VecDeque<MsiMessage>,
+    /// Messages still to discard (message loss injection).
+    msi_drop: u32,
+    /// `(cq index, value)` of every CQ unmask register write, in order.
+    unmask_writes: Vec<(usize, u32)>,
     // Observability for the LLQ accel rules.
     tx_faults: TxRuleFaults,
     /// `(tx SQ ordinal, tail)` of every tx SQ doorbell write, with the LLQ entries it released.
@@ -606,6 +624,26 @@ impl MockHal {
     /// Writes to `INTR_MASK` (offset 0x4c) and `AENQ_HEAD_DB` (0x40) in order, as
     /// `(register, value, CQs created so far)`.
     #[must_use]
+    /// Take the messages the device sent since the last call, oldest first.
+    pub fn take_msi(&self) -> Vec<MsiMessage> {
+        self.st.borrow_mut().msi_sent.drain(..).collect()
+    }
+    /// Discard the next `n` messages: the device believes it sent them (the CQ disarms) but
+    /// none is recorded.
+    pub fn drop_next_msi(&self, n: u32) {
+        self.st.borrow_mut().msi_drop = n;
+    }
+    /// `(CQ index, value)` of every CQ interrupt unmask register write, in order.
+    #[must_use]
+    pub fn unmask_writes(&self) -> Vec<(usize, u32)> {
+        self.st.borrow().unmask_writes.clone()
+    }
+    /// MSI-X pending bit array (bit `v` is vector `v`).
+    #[must_use]
+    pub fn msix_pba(&self) -> u64 {
+        self.st.borrow().msix_pba
+    }
+    #[must_use]
     pub fn admin_intr_writes(&self) -> Vec<(usize, u32, usize)> {
         self.st.borrow().reg_writes.clone()
     }
@@ -618,7 +656,15 @@ impl Hal for MockHal {
     fn mmio_read32(&self, bar: u8, off: usize) -> u32 {
         if bar == MSIX_BAR && self.cfg.msix_table_size > 0 {
             let st = self.st.borrow();
-            return st.msix_table.get(off / 4).copied().filter(|_| off % 4 == 0).unwrap_or(0);
+            if (MSIX_PBA_OFFSET..MSIX_PBA_OFFSET + 8).contains(&off) && off % 4 == 0 {
+                return (st.msix_pba >> ((off - MSIX_PBA_OFFSET) * 8)) as u32;
+            }
+            return st
+                .msix_table
+                .get(off / 4)
+                .copied()
+                .filter(|_| off % 4 == 0)
+                .unwrap_or(0);
         }
         if bar != regs::BAR_REGS {
             return 0;
@@ -718,7 +764,10 @@ impl Hal for MockHal {
     }
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
-        self.st.borrow_mut().log_lines.push(alloc::format!("{args}"));
+        self.st
+            .borrow_mut()
+            .log_lines
+            .push(alloc::format!("{args}"));
     }
 }
 
@@ -851,6 +900,15 @@ impl DeviceState {
                 let idx = (o - SQ_DB_BASE) / DB_STRIDE;
                 if (o - SQ_DB_BASE) % DB_STRIDE == 0 {
                     self.sq_doorbell(cfg, idx, v as u16);
+                }
+            }
+            o if o >= CQ_REG_BASE && (o - CQ_REG_BASE) % DB_STRIDE == 4 => {
+                let idx = (o - CQ_REG_BASE) / DB_STRIDE;
+                if let Some(Some(cq)) = self.cqs.get_mut(idx) {
+                    self.unmask_writes.push((idx, v));
+                    if v & io::INTR_UNMASK != 0 {
+                        cq.armed = true;
+                    }
                 }
             }
             _ => {}
@@ -1018,7 +1076,8 @@ impl DeviceState {
                 if cfg.c7g_cq_rule.is_none() {
                     return Self::get_feature(cfg, id);
                 }
-                let legacy_llq = id == feature::LLQ && version == admin::LLQ_FEATURE_VERSION_0_LEGACY;
+                let legacy_llq =
+                    id == feature::LLQ && version == admin::LLQ_FEATURE_VERSION_0_LEGACY;
                 self.handshake.llq_legacy_query |= legacy_llq;
                 let rss_declared =
                     self.host_features & admin::HOST_INFO_RSS_CONFIGURABLE_FUNCTION_KEY != 0;
@@ -1187,7 +1246,9 @@ impl DeviceState {
                 ..QueueExtFeature::zeroed()
             })),
             feature::LLQ if cfg.llq_supported => Ok(enc(&Self::llq_desc(cfg))),
-            feature::STATELESS_OFFLOAD_CONFIG | feature::HW_HINTS | feature::INTERRUPT_MODERATION
+            feature::STATELESS_OFFLOAD_CONFIG
+            | feature::HW_HINTS
+            | feature::INTERRUPT_MODERATION
                 if cfg.probe_needs.is_some() =>
             {
                 Ok(vec![0u8; 16])
@@ -1315,7 +1376,9 @@ impl DeviceState {
                 let t = entry.feature_payload::<RssIndTable>();
                 let hdr = entry.parse::<FeatCmdHeader>();
                 let ctrl = hdr.control_buffer;
-                if hdr.aq_common_descriptor.flags & !admin::AQ_FLAG_PHASE != admin::AQ_FLAG_CTRL_DATA_INDIRECT {
+                if hdr.aq_common_descriptor.flags & !admin::AQ_FLAG_PHASE
+                    != admin::AQ_FLAG_CTRL_DATA_INDIRECT
+                {
                     return Err(status::ILLEGAL_PARAMETER);
                 }
                 if t.size < cfg.rss_table_log2.0 || t.size > cfg.rss_table_log2.1 || t.size > 15 {
@@ -1370,7 +1433,9 @@ impl DeviceState {
                     || self.msix_control & MSIX_ENABLE == 0
                     || c.cq_caps_1 & admin::CQ_CAPS_1_INTERRUPT_MODE_ENABLED == 0
                     || c.msix_vector >= u32::from(cfg.msix_table_size)
-                    || self.llq_enabled.is_some_and(|l| (l.accel_mode[0] as u16) != cfg.llq_accel)
+                    || self
+                        .llq_enabled
+                        .is_some_and(|l| (l.accel_mode[0] as u16) != cfg.llq_accel)
             }
         };
         let unmasked = |v: usize| self.msix_table.get(v * 4 + 3).is_some_and(|c| c & 1 == 0);
@@ -1395,6 +1460,8 @@ impl DeviceState {
             depth: c.cq_depth,
             entry_bytes: words as usize * 4,
             count: 0,
+            vector: c.msix_vector,
+            armed: false,
         }));
         let off = (CQ_REG_BASE + idx * DB_STRIDE) as u32;
         let resp = CreateCqResp {
@@ -1435,7 +1502,9 @@ impl DeviceState {
         }
         // As seen on a Graviton instance: a tx SQ needs 8-byte CQ entries (the tx completion
         // descriptor size) and fails with UNKNOWN_ERROR otherwise. Rx takes 16 or 32.
-        let cq_entry = self.cqs[usize::from(c.cq_idx)].as_ref().map_or(0, |q| q.entry_bytes);
+        let cq_entry = self.cqs[usize::from(c.cq_idx)]
+            .as_ref()
+            .map_or(0, |q| q.entry_bytes);
         let entry_ok = if dir == admin::SQ_DIRECTION_TX {
             cq_entry == io::TX_CDESC_SIZE
         } else {
@@ -1550,7 +1619,8 @@ impl DeviceState {
             // A metadata descriptor first, then the packet descriptor.
             let m = TxMetaDesc::read_from(&mem[base..base + 16]);
             desc_at += 16;
-            if meta_required && !(m.is_plain_meta() && m.phase() == expected_phase && before >= 32) {
+            if meta_required && !(m.is_plain_meta() && m.phase() == expected_phase && before >= 32)
+            {
                 self.tx_faults.meta += 1;
                 fault = true;
             }
@@ -1652,6 +1722,35 @@ impl DeviceState {
         let addr = cq.base + slot * cq.entry_bytes as u64;
         cq.count = cq.count.wrapping_add(1);
         self.write_dma(addr, &buf);
+        self.completion_interrupt(cq_idx);
+    }
+    /// A completion arrived on `cq_idx`: send a message when the CQ is armed and its vector is
+    /// open, or set the vector's pending bit when the vector is masked.
+    fn completion_interrupt(&mut self, cq_idx: u16) {
+        let Some(Some(cq)) = self.cqs.get_mut(usize::from(cq_idx)) else {
+            return;
+        };
+        let v = cq.vector as usize;
+        if !cq.armed || self.msix_control & MSIX_ENABLE == 0 || v >= self.msix_table.len() / 4 {
+            return;
+        }
+        let e = &self.msix_table[v * 4..v * 4 + 4];
+        if e[3] & 1 != 0 || self.msix_control & MSIX_FUNCTION_MASK != 0 {
+            if v < 64 {
+                self.msix_pba |= 1 << v;
+            }
+            return;
+        }
+        let msg = MsiMessage {
+            address: u64::from(e[0]) | u64::from(e[1]) << 32,
+            data: e[2],
+        };
+        cq.armed = false;
+        if self.msi_drop > 0 {
+            self.msi_drop -= 1;
+        } else {
+            self.msi_sent.push_back(msg);
+        }
     }
 
     fn cq_phase(&self, cq_idx: u16) -> bool {
@@ -2099,6 +2198,46 @@ mod tests {
         assert!(!hal.inject_rx_frame(0, b"y", false), "no buffer left");
     }
 
+    #[test]
+    fn armed_cq_sends_one_message_then_masks_or_sets_pba() {
+        let hal = MockHal::new();
+        let mut a = Admin::new(&hal);
+        let (cq, _sq, cq_idx, _) = create_pair(&mut a, &hal, admin::SQ_DIRECTION_RX, 8);
+        let _ = cq;
+        let unmask = CQ_REG_BASE + usize::from(cq_idx) * DB_STRIDE + 4;
+        // Vector 0 (the CQ's vector here): address 0x1000, data 7, unmasked, MSI-X enabled.
+        hal.pci_config_write32(MSIX_CAP, MSIX_ENABLE << 16);
+        for (i, v) in [0x1000, 0, 7, 0].into_iter().enumerate() {
+            hal.mmio_write32(MSIX_BAR, i * 4, v);
+        }
+        let mut st = hal.st.borrow_mut();
+        st.push_cq(cq_idx, &[0; 4]);
+        assert!(st.msi_sent.is_empty(), "not armed yet");
+        drop(st);
+        hal.mmio_write32(BAR_REGS, unmask, io::intr_control(0, 0, true, true));
+        hal.st.borrow_mut().push_cq(cq_idx, &[0; 4]);
+        assert_eq!(
+            hal.take_msi(),
+            [MsiMessage {
+                address: 0x1000,
+                data: 7
+            }]
+        );
+        hal.st.borrow_mut().push_cq(cq_idx, &[0; 4]);
+        assert!(hal.take_msi().is_empty(), "disarmed after the message");
+        // Lost message: the CQ disarms with nothing recorded.
+        hal.mmio_write32(BAR_REGS, unmask, io::INTR_UNMASK);
+        hal.drop_next_msi(1);
+        hal.st.borrow_mut().push_cq(cq_idx, &[0; 4]);
+        assert!(hal.take_msi().is_empty());
+        // Masked vector: pending bit instead of a message.
+        hal.mmio_write32(MSIX_BAR, 12, 1);
+        hal.mmio_write32(BAR_REGS, unmask, io::INTR_UNMASK);
+        hal.st.borrow_mut().push_cq(cq_idx, &[0; 4]);
+        assert!(hal.take_msi().is_empty());
+        assert_eq!(hal.mmio_read32(MSIX_BAR, MSIX_PBA_OFFSET), 1);
+        assert_eq!(hal.unmask_writes().len(), 3);
+    }
     #[test]
     fn clock_is_virtual_and_monotonic() {
         let hal = MockHal::new();

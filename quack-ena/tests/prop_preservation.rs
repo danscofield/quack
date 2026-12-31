@@ -34,6 +34,7 @@ fn cfg(pairs: usize, depth: u16, llq: bool) -> EnaConfig {
         queue_depth: depth,
         mtu: 1500,
         prefer_llq: llq,
+        msi_address: None,
     }
 }
 
@@ -120,7 +121,10 @@ proptest! {
     }
 }
 
-#[cfg_attr(feature = "ena-probe", ignore = "ena-probe retries a rejected CREATE_CQ")]
+#[cfg_attr(
+    feature = "ena-probe",
+    ignore = "ena-probe retries a rejected CREATE_CQ"
+)]
 #[test]
 fn status_6_logs_unknown_error() {
     let hal = MockHal::with_config(MockConfig {
@@ -129,8 +133,9 @@ fn status_6_logs_unknown_error() {
     });
     hal.inject_admin_error(opcode::CREATE_CQ, None, status::UNKNOWN_ERROR, 1);
     assert!(EnaDevice::probe(hal.clone(), pci(false)).is_err());
-    assert!(hal
-        .log_lines()
-        .iter()
-        .any(|l| l.contains("failed: status 6 (unknown error), extended status 0x0")));
+    assert!(
+        hal.log_lines()
+            .iter()
+            .any(|l| l.contains("failed: status 6 (unknown error), extended status 0x0"))
+    );
 }

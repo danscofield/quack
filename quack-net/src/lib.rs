@@ -66,6 +66,12 @@ pub trait NetDevice {
     fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull>;
     /// Pass up to `budget` received frames to `sink` and return how many were passed.
     fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize;
+    /// Whether the device raises an interrupt when frames arrive. False by default.
+    fn irq_capable(&self) -> bool {
+        false
+    }
+    /// Unmask the device's receive interrupt so the next frame raises it. No-op by default.
+    fn arm_irq(&mut self) {}
 }
 
 /// Delay before DHCP retry number `attempt` (zero based): 1 s doubling up to 64 s.

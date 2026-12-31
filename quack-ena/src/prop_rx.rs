@@ -42,7 +42,7 @@ proptest! {
             has_llq_bar: llq,
             ..PciFunction::default()
         };
-        let cfg = EnaConfig { queue_pairs: 1, queue_depth: depth, mtu: 1500, prefer_llq: llq };
+        let cfg = EnaConfig { queue_pairs: 1, queue_depth: depth, mtu: 1500, prefer_llq: llq, msi_address: None };
         let mut dev = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
         let mut q = dev.queue_pair(0);
         let capacity = q.rx_buffers();

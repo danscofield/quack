@@ -12,6 +12,11 @@ workspace = true
 fault-inject = []
 # Debug-only: retry ENA bring-up with other driver behaviours after a CREATE_CQ failure (c7g investigation).
 ena-probe = ["quack-ena/ena-probe"]
+# Debug-only: a failed LPI self-test is logged but does not put the core in poll mode
+# (Nitro investigation: does ENA MSI delivery work when the ITS `INT` command does not?).
+irq-selftest-advisory = []
+# Debug-only: skip the LPI self-test entirely (no test MAPTI/INT/DISCARD commands at all).
+irq-selftest-skip = []
 
 [dependencies]
 # Shares `BootInfo` without pulling in the `uefi` crate.
