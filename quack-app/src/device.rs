@@ -1,5 +1,7 @@
 //! The per-core network device: a boxed queue pair that also reports driver counters.
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
 use quack_ena::EnaCounters;
 use quack_kernel::nic::{EnaQueueNic, target::TargetHal};
 use quack_net::{NetDevice, TxFull};
@@ -10,10 +12,32 @@ pub trait AppNic: NetDevice {
     fn driver_counters(&mut self) -> Option<EnaCounters> {
         None
     }
+    /// One-line description of the receive ring for the periodic heartbeat, if available.
+    fn rx_debug(&mut self) -> Option<String> {
+        None
+    }
 }
 impl AppNic for EnaQueueNic<TargetHal> {
     fn driver_counters(&mut self) -> Option<EnaCounters> {
         Some(self.counters())
+    }
+    fn rx_debug(&mut self) -> Option<String> {
+        let s = self.rx_state();
+        let c = self.counters();
+        let head: String = s.head_raw.iter().map(|b| format!("{b:02x}")).collect();
+        Some(format!(
+            "q{} rx {} drop {} err {}, cq_head {} tail {}, written {}/{}, ready {}, head {head}, db {:#x}",
+            self.queue_index(),
+            c.rx_frames,
+            c.rx_dropped,
+            c.rx_errors,
+            s.cq_head,
+            s.tail,
+            s.cq_written,
+            s.depth,
+            s.head_ready,
+            s.doorbell,
+        ))
     }
 }
 #[cfg(feature = "qemu")]
@@ -30,6 +54,10 @@ impl CoreNic {
     /// Counters of the underlying driver, if it keeps any.
     pub fn driver_counters(&mut self) -> Option<EnaCounters> {
         self.0.driver_counters()
+    }
+    /// Receive ring description for the heartbeat, if the driver provides one.
+    pub fn rx_debug(&mut self) -> Option<String> {
+        self.0.rx_debug()
     }
 }
 impl NetDevice for CoreNic {

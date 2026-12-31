@@ -356,7 +356,7 @@ Commands:
 
 - `cargo xtask build`: validate config, validate mounts, walk `content.dir` in sorted order, compute content types and etags, generate `generated/content.rs` and `generated/modules.rs`, embed TLS credentials (`include_bytes!`), build `quack-kernel` and `quack-app`, embed the ELF into `quack-boot`, produce `BOOTAA64.EFI`, and print the size report.
 - `cargo xtask package`: assemble a GPT disk image with an ESP holding `EFI/BOOT/BOOTAA64.EFI`.
-- `cargo xtask ami`: upload through an S3 bucket, `aws ec2 import-snapshot`, then `register-image --architecture arm64 --boot-mode uefi --ena-support --virtualization-type hvm`.
+- `cargo xtask ami`: create the snapshot with `coldsnap upload` through the EBS direct APIs (default), or with `--bucket` through an S3 upload and `aws ec2 import-snapshot`; then `register-image --architecture arm64 --boot-mode uefi --ena-support --virtualization-type hvm`.
 - `cargo xtask qemu`: run `qemu-system-aarch64 -M virt -cpu neoverse-n1 -bios <edk2-aarch64>` with the `qemu` feature image and a virtio-net device, with `-nographic` serial to stdout.
 
 Reproducibility: sorted directory walk, no timestamps embedded, `SOURCE_DATE_EPOCH` fixed, `--remap-path-prefix`, `-C codegen-units=1`, a pinned `rust-toolchain.toml`, and a deterministic GPT and FAT writer that sets all timestamps and UUIDs from a hash of the Image.

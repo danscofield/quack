@@ -140,6 +140,16 @@ impl<H: Hal> EnaQueueNic<H> {
     pub fn counters(&mut self) -> EnaCounters {
         self.with_queue(|qp| qp.counters())
     }
+    /// Index of this queue pair.
+    #[must_use]
+    pub fn queue_index(&self) -> usize {
+        self.queue
+    }
+    /// Diagnostic snapshot of this queue pair's receive ring.
+    #[must_use]
+    pub fn rx_state(&mut self) -> quack_ena::RxQueueState {
+        self.with_queue(|qp| qp.rx_state())
+    }
     fn with_queue<R>(&mut self, f: impl FnOnce(&mut quack_ena::QueuePair<'_, H>) -> R) -> R {
         // SAFETY: this core owns queue pair `self.queue` (contract of `SharedEna::queue`), and
         // `queue_pair` only touches that pair's state.
@@ -227,13 +237,13 @@ pub mod target {
         fn mmio_read32(&self, bar: u8, off: usize) -> u32 {
             let a = self.window(bar, off, 4);
             // SAFETY: `window` checked the address lies in a mapped BAR; it is 4-aligned.
-            unsafe { core::ptr::read_volatile(a as *const u32) }
+            unsafe { crate::mmio::read32(a) }
         }
 
         fn mmio_write32(&self, bar: u8, off: usize, v: u32) {
             let a = self.window(bar, off, 4);
             // SAFETY: as for `mmio_read32`.
-            unsafe { core::ptr::write_volatile(a as *mut u32, v) }
+            unsafe { crate::mmio::write32(a, v) }
         }
 
         /// Wide stores in increasing order into the write-combining BAR2 mapping, then a
@@ -286,6 +296,84 @@ pub mod target {
             // SAFETY: barrier only.
             unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
         }
+
+        fn log(&self, args: fmt::Arguments<'_>) {
+            crate::kprintln!("{args}");
+        }
+    }
+
+    /// BAR0 registers dumped when initialization fails, with their `ena_regs_defs.h` names.
+    const DUMP_REGS: [(usize, &str); 24] = [
+        (regs::VERSION_OFF, "VERSION"),
+        (regs::CONTROLLER_VERSION_OFF, "CONTROLLER_VERSION"),
+        (regs::CAPS_OFF, "CAPS"),
+        (regs::CAPS_EXT_OFF, "CAPS_EXT"),
+        (regs::AQ_BASE_LO_OFF, "AQ_BASE_LO"),
+        (regs::AQ_BASE_HI_OFF, "AQ_BASE_HI"),
+        (regs::AQ_CAPS_OFF, "AQ_CAPS"),
+        (regs::ACQ_BASE_LO_OFF, "ACQ_BASE_LO"),
+        (regs::ACQ_BASE_HI_OFF, "ACQ_BASE_HI"),
+        (regs::ACQ_CAPS_OFF, "ACQ_CAPS"),
+        (regs::AQ_DB_OFF, "AQ_DB"),
+        (regs::ACQ_TAIL_OFF, "ACQ_TAIL"),
+        (regs::AENQ_CAPS_OFF, "AENQ_CAPS"),
+        (regs::AENQ_BASE_LO_OFF, "AENQ_BASE_LO"),
+        (regs::AENQ_BASE_HI_OFF, "AENQ_BASE_HI"),
+        (regs::AENQ_HEAD_DB_OFF, "AENQ_HEAD_DB"),
+        (regs::AENQ_TAIL_OFF, "AENQ_TAIL"),
+        (regs::INTR_MASK_OFF, "INTR_MASK"),
+        (regs::DEV_CTL_OFF, "DEV_CTL"),
+        (regs::DEV_STS_OFF, "DEV_STS"),
+        (regs::MMIO_REG_READ_OFF, "MMIO_REG_READ"),
+        (regs::MMIO_RESP_LO_OFF, "MMIO_RESP_LO"),
+        (regs::MMIO_RESP_HI_OFF, "MMIO_RESP_HI"),
+        (regs::RSS_IND_ENTRY_UPDATE_OFF, "RSS_IND_ENTRY_UPDATE"),
+    ];
+
+    /// PCI command/status (offset 0x04) and class/revision (offset 0x08) dwords.
+    fn pci_cmd_status_rev(d: &PciDevice) -> (u32, u32) {
+        let rd = |off| platform::pci_config_read32(d.bus, d.dev, d.func, off).unwrap_or(u32::MAX);
+        (rd(0x04), rd(0x08))
+    }
+
+    /// Logs the ENA function's PCI identity, revision, command/status and BARs.
+    fn log_pci(d: &PciDevice, when: &str) {
+        let (cs, rev) = pci_cmd_status_rev(d);
+        crate::kprintln!(
+            "ena: PCI {:02x}:{:02x}.{} {:04x}:{:04x} rev {:#04x} class {:06x} ({when}): command {:#06x} status {:#06x}",
+            d.bus,
+            d.dev,
+            d.func,
+            d.vendor,
+            d.device,
+            rev & 0xff,
+            d.class,
+            cs & 0xffff,
+            cs >> 16,
+        );
+        for (i, b) in d.bars.iter().enumerate().filter(|(_, b)| b.size != 0) {
+            crate::kprintln!(
+                "ena:   BAR{i} {:#x}+{:#x}{}{}",
+                b.base,
+                b.size,
+                if b.is_64bit { " 64-bit" } else { "" },
+                if b.is_io { " I/O" } else { "" },
+            );
+        }
+    }
+
+    /// Direct reads of every BAR0 register, four per line, then the PCI state again.
+    fn dump_registers(hal: &TargetHal, d: &PciDevice) {
+        crate::kprintln!("ena: BAR0 register dump (direct reads):");
+        for row in DUMP_REGS.chunks(4) {
+            let mut line = alloc::string::String::new();
+            for &(off, name) in row {
+                let v = hal.mmio_read32(regs::BAR_REGS, off);
+                let _ = fmt::Write::write_fmt(&mut line, format_args!("  {name}[{off:#04x}]={v:#010x}"));
+            }
+            crate::kprintln!("ena:{line}");
+        }
+        log_pci(d, "after failure");
     }
 
     fn map_bar(d: &PciDevice, idx: u8) -> Window {
@@ -327,13 +415,17 @@ pub mod target {
         if !platform::pci_enable(d.bus, d.dev, d.func) {
             fatal(format_args!("no ECAM window covers PCI bus {}", d.bus));
         }
+        log_pci(&d, "enabled");
         let hal = TargetHal { bar0: map_bar(&d, regs::BAR_REGS), bar2: map_bar(&d, regs::BAR_LLQ) };
         if hal.bar0.len == 0 {
             fatal(format_args!("ENA function {:02x}:{:02x}.{} has no register BAR", d.bus, d.dev, d.func));
         }
         match EnaDevice::probe_with(hal, pci_function(&d), EnaConfig { queue_pairs, ..EnaConfig::default() }) {
             Ok(dev) => dev,
-            Err(e) => fatal(format_args!("{e}")),
+            Err(e) => {
+                dump_registers(&hal, &d);
+                fatal(format_args!("{e}"))
+            }
         }
     }
 }

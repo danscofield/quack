@@ -60,25 +60,27 @@ pub fn pci_devices() -> &'static [PciDevice] {
     state().map_or(&[], |s| &s.pci[..s.pci_count])
 }
 // ---- MMIO helpers -------------------------------------------------------
+// GIC registers are emulated by the hypervisor on Graviton, so every access goes
+// through `mmio` to keep it a single trappable instruction.
 fn r32(addr: u64) -> u32 {
-    // SAFETY: callers pass addresses inside ranges mapped with `map_device`.
-    unsafe { core::ptr::read_volatile(addr as *const u32) }
+    // SAFETY: callers pass aligned addresses inside ranges mapped with `map_device`.
+    unsafe { crate::mmio::read32(addr) }
 }
 fn w32(addr: u64, v: u32) {
     // SAFETY: as for `r32`.
-    unsafe { core::ptr::write_volatile(addr as *mut u32, v) }
+    unsafe { crate::mmio::write32(addr, v) }
 }
 fn w8(addr: u64, v: u8) {
     // SAFETY: as for `r32`.
-    unsafe { core::ptr::write_volatile(addr as *mut u8, v) }
+    unsafe { crate::mmio::write8(addr, v) }
 }
 fn r64(addr: u64) -> u64 {
     // SAFETY: as for `r32`.
-    unsafe { core::ptr::read_volatile(addr as *const u64) }
+    unsafe { crate::mmio::read64(addr) }
 }
 fn w64(addr: u64, v: u64) {
     // SAFETY: as for `r32`.
-    unsafe { core::ptr::write_volatile(addr as *mut u64, v) }
+    unsafe { crate::mmio::write64(addr, v) }
 }
 fn map_or_die(start: u64, len: u64, what: &str) {
     if let Err(e) = map_device(start, len) {
@@ -122,6 +124,7 @@ pub unsafe fn init(boot_info: &BootInfo) {
     let mut devices = [PciDevice::default(); pci::MAX_DEVICES];
     let mut count = 0;
     for w in acpi.ecam_regions() {
+        crate::kprintln!("platform: ECAM {:#x} buses {}-{}", w.base, w.start_bus, w.end_bus);
         map_or_die(w.base, w.len(), "PCI ECAM");
         // SAFETY: the window was just mapped as device memory.
         let ecam = unsafe { Ecam::new(w.base, w.start_bus) };
@@ -131,6 +134,17 @@ pub unsafe fn init(boot_info: &BootInfo) {
     unsafe { *STATE.inner.get() = Some(State { acpi, pci: devices, pci_count: count, conduit }) };
     STATE.ready.store(true, Ordering::Release);
     crate::kprintln!("platform: {count} PCI function(s), timer {freq} Hz");
+    for d in pci_devices() {
+        crate::kprintln!(
+            "platform:   {:02x}:{:02x}.{} {:04x}:{:04x} class {:06x}",
+            d.bus,
+            d.dev,
+            d.func,
+            d.vendor,
+            d.device,
+            d.class
+        );
+    }
 }
 /// Sets memory space and bus master enable in the command register of a PCI function.
 ///

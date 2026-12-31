@@ -31,6 +31,7 @@ pub mod gic;
 #[cfg(feature = "fault-inject")]
 pub mod inject;
 pub mod memmap;
+pub mod mmio;
 pub mod nic;
 pub mod pci;
 pub mod percpu;

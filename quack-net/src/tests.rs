@@ -109,6 +109,68 @@ fn arp_request() -> Vec<u8> {
     buf
 }
 
+/// The peer's answer to our ARP request.
+fn arp_reply() -> Vec<u8> {
+    let eth = EthernetRepr {
+        src_addr: EthernetAddress(PEER_MAC),
+        dst_addr: EthernetAddress(MAC),
+        ethertype: EthernetProtocol::Arp,
+    };
+    let arp = ArpRepr::EthernetIpv4 {
+        operation: ArpOperation::Reply,
+        source_hardware_addr: EthernetAddress(PEER_MAC),
+        source_protocol_addr: PEER,
+        target_hardware_addr: EthernetAddress(MAC),
+        target_protocol_addr: IP,
+    };
+    let mut buf = vec![0u8; 14 + arp.buffer_len()];
+    eth.emit(&mut EthernetFrame::new_unchecked(&mut buf[..]));
+    arp.emit(&mut ArpPacket::new_unchecked(&mut buf[14..]));
+    buf
+}
+
+fn sent_ipv4(s: &mut NetStack<MemDevice>) -> bool {
+    s.device_mut().take_tx().iter().any(|f| {
+        EthernetFrame::new_checked(&f[..]).is_ok_and(|e| e.ethertype() == EthernetProtocol::Ipv4)
+    })
+}
+
+#[test]
+fn arp_reply_tap_sees_replies_but_not_requests() {
+    let mut s = stack();
+    let seen = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let sink = Rc::clone(&seen);
+    s.set_arp_reply_tap(move |f| sink.borrow_mut().push(f.to_vec()));
+    s.device_mut().inject(arp_request());
+    run(&mut s, 0);
+    assert!(seen.borrow().is_empty());
+    s.device_mut().inject(arp_reply());
+    run(&mut s, 1);
+    assert_eq!(*seen.borrow(), vec![arp_reply()]);
+}
+
+#[test]
+fn injected_arp_reply_resolves_the_neighbor() {
+    // A second stack on the same interface (another core): the peer's reply reached the
+    // first stack's queue, and this one only gets the forwarded copy.
+    let mut s = stack();
+    let h = s.udp_bind(4433).unwrap();
+    s.udp_send_to(h, b"out", SocketAddrV4::new(PEER, 4000)).unwrap();
+    run(&mut s, 0);
+    assert!(!sent_ipv4(&mut s), "no neighbor yet, so only an ARP request goes out");
+    assert!(s.inject_arp(&arp_reply()));
+    run(&mut s, 1);
+    assert!(sent_ipv4(&mut s));
+}
+
+#[test]
+fn inject_arp_ignores_anything_but_replies() {
+    let mut s = stack();
+    assert!(!s.inject_arp(&arp_request()));
+    assert!(!s.inject_arp(&udp_frame(4433, b"x")));
+    assert!(!s.inject_arp(&[0u8; 10]));
+}
+
 fn run(s: &mut NetStack<MemDevice>, ms: i64) -> PollResult {
     s.poll(Instant::from_millis(ms))
 }

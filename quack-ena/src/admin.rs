@@ -99,6 +99,10 @@ pub const LLQ_SINGLE_DESC_PER_ENTRY: u16 = 1;
 pub const LLQ_MULTIPLE_DESCS_PER_ENTRY: u16 = 2;
 
 /// SQ direction (`ena_admin_sq_direction`), stored in `sq_identity[7:5]`.
+/// `ena_admin_os_type` values for `HostInfo::os_type`.
+pub const OS_TYPE_DPDK: u32 = 3;
+pub const OS_TYPE_GROUPS_NUM: u32 = 6;
+
 pub const SQ_DIRECTION_TX: u8 = 1;
 pub const SQ_DIRECTION_RX: u8 = 2;
 pub const SQ_DIRECTION_SHIFT: u8 = 5;

@@ -30,7 +30,8 @@
 #   QUEUE_STAT_REGEX  ERE matching per-queue rx counter lines on the console;
 #                     the first capture group must be the queue index and the
 #                     second the rx frame count. Matched against lowercased
-#                     console text.
+#                     console text. Default matches the per-core heartbeat that
+#                     each core logs every 10 s ("core N: polls ... qN rx M ...").
 #   CLIENT_CMD        Command run on the client per request, with the URL
 #                     appended. Default 'curl -sS --http3-only -k -o /dev/null -w %{http_code}'
 #   AWS_REGION / AWS_PROFILE  Passed through to the aws CLI as usual.
@@ -55,8 +56,12 @@ MIN_ACTIVE_QUEUES="${MIN_ACTIVE_QUEUES:-2}"
 CONSOLE_TIMEOUT="${CONSOLE_TIMEOUT:-300}"
 BOOT_REGEX="${BOOT_REGEX:-quack.*[0-9]+\.[0-9]+.*[0-9]+ ?(ms|s)}"
 ENA_REGEX="${ENA_REGEX:-ena.*queue}"
-QUEUE_STAT_REGEX="${QUEUE_STAT_REGEX:-ena.*queue[ =]([0-9]+).*rx[_a-z]*[ =:]+([0-9]+)}"
-CLIENT_CMD="${CLIENT_CMD:-curl -sS --http3-only -k -o /dev/null -w %{http_code}}"
+# Defaults that contain `}` are kept in their own variables: inside `${VAR:-default}` the
+# first `}` ends the expansion, so a literal `}` would be appended to the value.
+DEFAULT_QUEUE_STAT_REGEX='core [0-9]+: polls .* q([0-9]+) rx ([0-9]+)'
+DEFAULT_CLIENT_CMD='curl -sS --http3-only -k -o /dev/null -w %{http_code}'
+QUEUE_STAT_REGEX="${QUEUE_STAT_REGEX:-$DEFAULT_QUEUE_STAT_REGEX}"
+CLIENT_CMD="${CLIENT_CMD:-$DEFAULT_CLIENT_CMD}"
 KEEP_INSTANCE="${KEEP_INSTANCE:-0}"
 
 INSTANCE_ID=""
@@ -136,12 +141,19 @@ fi
 # --- 3. HTTP/3 from a client in the same VPC ---------------------------------
 log "sending $REQUEST_COUNT HTTP/3 requests from $CLIENT_HOST"
 ok=0
+shown=0
 for ((i = 0; i < REQUEST_COUNT; i++)); do
+  # The status is the last line of output; anything before it is the client's (or ssh's)
+  # error text, which is logged for the first few unexpected results.
   # shellcheck disable=SC2029  # expansion on the client side is intended
-  status="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_HOST" \
-    "$CLIENT_CMD" "'https://${PRIVATE_IP}:${QUACK_PORT}${REQUEST_PATH}'" 2>/dev/null || true)"
+  out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$CLIENT_HOST" \
+    "$CLIENT_CMD" "'https://${PRIVATE_IP}:${QUACK_PORT}${REQUEST_PATH}'" 2>&1 || true)"
+  status="${out##*$'\n'}"
   if [[ "$status" == "$EXPECTED_STATUS" ]]; then
     ok=$((ok + 1))
+  elif ((shown < 5)); then
+    log "request $i: expected $EXPECTED_STATUS, got: ${out//$'\n'/ | }"
+    shown=$((shown + 1))
   fi
 done
 if ((ok == REQUEST_COUNT)); then

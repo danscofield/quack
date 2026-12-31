@@ -25,7 +25,7 @@ use smoltcp::iface::{Config, Interface, PollResult as IfacePollResult, SocketHan
 use smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
 use smoltcp::socket::{dhcpv4, udp};
 use smoltcp::wire::{
-    ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, HardwareAddress,
+    ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, HardwareAddress,
     Icmpv4Packet, IpAddress, IpCidr, IpEndpoint, IpProtocol, Ipv4Cidr, Ipv4Packet, UdpPacket,
 };
 
@@ -158,6 +158,8 @@ pub enum SendError {
 }
 
 type LogSink = Box<dyn FnMut(&str)>;
+/// Receives a copy of every accepted ARP reply (see [`NetStack::set_arp_reply_tap`]).
+type ArpTap = Box<dyn FnMut(&[u8])>;
 /// Wakers of the tasks waiting on one socket.
 #[derive(Debug, Default)]
 struct Waiter {
@@ -179,6 +181,7 @@ pub struct NetStack<D: NetDevice> {
     dhcp_deadline: Instant,
     waiters: Vec<(SocketHandle, Waiter)>,
     log: Option<LogSink>,
+    arp_tap: Option<ArpTap>,
     mac: EthernetAddress,
     mtu: usize,
 }
@@ -232,6 +235,7 @@ impl<D: NetDevice> NetStack<D> {
             dhcp_deadline: now + Duration::from(dhcp_backoff(0)),
             waiters: Vec::new(),
             log: None,
+            arp_tap: None,
             mac,
             mtu,
         }
@@ -240,6 +244,31 @@ impl<D: NetDevice> NetStack<D> {
     /// Set where DHCP failures and lease changes are written (the Console).
     pub fn set_log(&mut self, sink: impl FnMut(&str) + 'static) {
         self.log = Some(Box::new(sink));
+    }
+
+    /// Receive a copy of every ARP reply this stack accepts from its device.
+    ///
+    /// With one stack per receive queue, the device delivers an ARP reply (which has no IP
+    /// header to hash for RSS) to one queue only, so only that stack would learn the
+    /// neighbor. Forward the copy to the other stacks with [`inject_arp`](Self::inject_arp).
+    pub fn set_arp_reply_tap(&mut self, tap: impl FnMut(&[u8]) + 'static) {
+        self.arp_tap = Some(Box::new(tap));
+    }
+
+    /// Feed an ARP reply received by another stack on the same interface, so this stack
+    /// learns the neighbor too. Frames that are not ARP replies for our address are ignored.
+    /// Returns whether the frame was queued.
+    pub fn inject_arp(&mut self, frame: &[u8]) -> bool {
+        if !is_arp_reply(frame) {
+            return false;
+        }
+        match classify(frame, self.mac, self.cidr(), self.mtu) {
+            Verdict::Accept => {
+                self.rx_queue.push_back(frame.to_vec());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Configure a static address and stop DHCP.
@@ -463,11 +492,17 @@ impl<D: NetDevice> NetStack<D> {
         let (mac, mtu) = (self.mac, self.mtu);
         let counters = &mut self.counters;
         let queue = &mut self.rx_queue;
+        let tap = &mut self.arp_tap;
         self.device.poll_rx(budget, &mut |frame| {
             counters.rx_frames += 1;
             match classify(frame, mac, cidr, mtu) {
                 Verdict::Accept => {
                     counters.rx_accepted += 1;
+                    if let Some(tap) = tap.as_mut()
+                        && is_arp_reply(frame)
+                    {
+                        tap(frame);
+                    }
                     queue.push_back(frame.to_vec());
                 }
                 Verdict::Filtered => counters.rx_filtered += 1,
@@ -695,6 +730,22 @@ enum Verdict {
     Malformed,
     Oversize,
     Fragment,
+}
+
+/// Whether `frame` is an Ethernet/IPv4 ARP reply.
+fn is_arp_reply(frame: &[u8]) -> bool {
+    EthernetFrame::new_checked(frame).is_ok_and(|eth| {
+        eth.ethertype() == EthernetProtocol::Arp
+            && ArpPacket::new_checked(eth.payload())
+                .ok()
+                .and_then(|p| ArpRepr::parse(&p).ok())
+                .is_some_and(|r| {
+                    matches!(
+                        r,
+                        ArpRepr::EthernetIpv4 { operation: ArpOperation::Reply, .. }
+                    )
+                })
+    })
 }
 
 /// Decide what to do with a received frame before smoltcp sees it.

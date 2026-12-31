@@ -22,6 +22,7 @@ compile_error!("ENA wire structures are little-endian; big-endian targets are un
 extern crate alloc;
 
 pub mod admin;
+mod diag;
 pub mod device;
 pub mod hal;
 pub mod io;
@@ -39,7 +40,7 @@ pub use device::{
     QueuePairInfo, RingInfo, RssInfo,
 };
 pub use hal::{DmaBuf, Hal, Instant};
-pub use queue::{ENA_POLL_BUDGET, EnaCounters, QueuePair, TxFull};
+pub use queue::{ENA_POLL_BUDGET, EnaCounters, QueuePair, RxQueueState, TxFull};
 
 /// Initialization failure reported to the `Kernel_Runtime`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

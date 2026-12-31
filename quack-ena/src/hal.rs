@@ -70,4 +70,7 @@ pub trait Hal {
     fn sleep(&self, d: Duration);
     /// Order prior writes to DMA memory before a following doorbell write (`dsb` on aarch64).
     fn barrier_write(&self);
+    /// Diagnostic line from initialization: values read, choices made, and the register and
+    /// completion state behind any failure. The default discards it.
+    fn log(&self, _args: core::fmt::Arguments<'_>) {}
 }
