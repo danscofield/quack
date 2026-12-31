@@ -77,6 +77,9 @@ impl NetDevice for CoreNic {
     fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
         self.0.try_send_with(len, fill)
     }
+    fn try_send_variable(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> Result<(), TxFull> {
+        self.0.try_send_variable(len, fill)
+    }
     fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
         self.0.poll_rx_with_tx(budget, sink)
     }

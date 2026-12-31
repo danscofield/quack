@@ -6,8 +6,8 @@
 //!
 //! Transmit: each frame uses one SQ entry and one tx pool slot index as its request ID until
 //! completion. Host queues DMA the whole frame from the slot. LLQ pushes the frame prefix with
-//! the descriptor in BAR2 and DMAs only the suffix. Frames that fit entirely in the LLQ entry
-//! are built directly in its bounce buffer without touching the DMA slot.
+//! the descriptor in BAR2 and DMAs only the suffix. Reservations that fit entirely in the LLQ
+//! entry are built directly in its bounce buffer without touching the DMA slot.
 //!
 //! Receive: every rx buffer is posted at creation. `poll_rx` hands each completed frame to the
 //! sink, immediately re-posts the same buffer, and rings the doorbell once per batch.
@@ -47,8 +47,8 @@ const RX_HEADROOM: usize = 64;
 const SLOT_ALIGN: usize = 64;
 
 /// No transmit buffer is available for the requested frame. The frame was not queued and the
-/// caller keeps it (Requirement 5.4). [`QueuePair::try_send_with`] also returns this for invalid
-/// lengths.
+/// caller keeps it (Requirement 5.4). [`QueuePair::try_send_with`] and
+/// [`QueuePair::try_send_variable`] also return this for invalid reservations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TxFull;
 
@@ -436,7 +436,7 @@ impl<H: Hal> QueuePair<'_, H> {
         self.io.tx.free.len()
     }
 
-    /// Largest frame `try_send` and `try_send_with` accept, in bytes.
+    /// Largest transmit frame or reservation, in bytes.
     #[must_use]
     pub fn max_frame(&self) -> usize {
         self.io.tx.slot_size
@@ -479,7 +479,32 @@ impl<H: Hal> QueuePair<'_, H> {
         len: usize,
         fill: &mut dyn FnMut(&mut [u8]),
     ) -> Result<(), TxFull> {
-        Transmitter { hal: self.hal, queue: &mut self.io.tx }.try_send_with(len, fill)
+        Transmitter {
+            hal: self.hal,
+            queue: &mut self.io.tx,
+        }
+        .try_send_with(len, fill)
+    }
+
+    /// Reserve `max_len` bytes and transmit only the prefix initialized by `fill`.
+    ///
+    /// `fill` runs once with the full reservation and returns the number of bytes to send.
+    /// Reused storage may contain stale data. Returning zero or more than `max_len` cancels
+    /// without submitting a frame, consuming a slot or counting a drop, and still returns `Ok`.
+    ///
+    /// # Errors
+    /// Returns [`TxFull`] without calling `fill` if no slot is free, `max_len` is zero,
+    /// or `max_len` exceeds [`QueuePair::max_frame`].
+    pub fn try_send_variable(
+        &mut self,
+        max_len: usize,
+        fill: &mut dyn FnMut(&mut [u8]) -> usize,
+    ) -> Result<(), TxFull> {
+        Transmitter {
+            hal: self.hal,
+            queue: &mut self.io.tx,
+        }
+        .build_and_send(max_len, fill)
     }
 }
 
@@ -493,31 +518,54 @@ impl<H: Hal> Transmitter<'_, H> {
         len: usize,
         fill: &mut dyn FnMut(&mut [u8]),
     ) -> Result<(), TxFull> {
+        self.build_and_send(len, |frame| {
+            fill(frame);
+            len
+        })
+    }
+
+    fn build_and_send(
+        &mut self,
+        max_len: usize,
+        fill: impl FnOnce(&mut [u8]) -> usize,
+    ) -> Result<(), TxFull> {
         let hal = self.hal;
         let q = &mut *self.queue;
-        if len == 0 || len > q.slot_size {
+        if max_len == 0 || max_len > q.slot_size {
             return Err(TxFull);
         }
-        // Peek until fill returns: an unwinding callback must not consume a request ID.
+        // Peek until fill commits a length: cancellation and unwinding leave the ID free.
         let &id = q.free.last().ok_or(TxFull)?;
         let header = match &mut q.llq {
             Some(l) => &mut l.bounce[l.descs_before_header * TX_DESC_SIZE..],
             None => &mut [][..],
         };
+        let offset = usize::from(id) * q.slot_size;
+        let (len, dma) = if max_len <= header.len() {
+            (fill(&mut header[..max_len]), None)
+        } else {
+            // SAFETY: the HAL allocated a zeroed pool. This free ID identifies a slot not in
+            // use by the device, max_len fits the slot, and the queue is exclusively borrowed.
+            let frame =
+                unsafe { core::slice::from_raw_parts_mut(q.pool.virt.add(offset), max_len) };
+            (fill(frame), Some(frame))
+        };
+        if len == 0 || len > max_len {
+            return Ok(());
+        }
+
+        // A DMA reservation can shrink to an entirely inline frame. Only push the actual
+        // prefix, clear any unused LLQ bytes and point DMA at the remaining suffix, if any.
         let pushed = len.min(header.len());
+        if pushed != 0 {
+            if let Some(frame) = dma {
+                header[..pushed].copy_from_slice(&frame[..pushed]);
+            }
+            header[pushed..].fill(0);
+        }
         let addr = if pushed == len {
-            fill(&mut header[..len]);
-            header[len..].fill(0);
             0
         } else {
-            let offset = usize::from(id) * q.slot_size;
-            // SAFETY: the HAL allocated a zeroed pool. This free ID identifies a slot not in
-            // use by the device, len fits the slot, and the queue is exclusively borrowed.
-            let frame = unsafe { core::slice::from_raw_parts_mut(q.pool.virt.add(offset), len) };
-            fill(frame);
-            if pushed != 0 {
-                header.copy_from_slice(&frame[..pushed]);
-            }
             q.pool.phys + (offset + pushed) as u64
         };
 
@@ -614,16 +662,20 @@ impl<H: Hal> QueuePair<'_, H> {
         })
     }
 
-    /// Like [`Self::poll_rx`], with access to the disjoint TX queue for immediate replies.
+    /// Like [`Self::poll_rx`], with exclusive access to the completed DMA frame until `sink`
+    /// returns, and access to the disjoint TX queue for immediate replies.
     /// Returning false stops the batch after reposting the current buffer.
     pub fn poll_rx_with_tx(
         &mut self,
         budget: usize,
-        mut sink: impl FnMut(&[u8], &mut Transmitter<'_, H>) -> bool,
+        mut sink: impl FnMut(&mut [u8], &mut Transmitter<'_, H>) -> bool,
     ) -> usize {
         let io = &mut *self.io;
         let q = &mut io.rx;
-        let mut tx = Transmitter { hal: self.hal, queue: &mut io.tx };
+        let mut tx = Transmitter {
+            hal: self.hal,
+            queue: &mut io.tx,
+        };
         let mut n = 0;
         while n < budget {
             let slot = (q.cq_head & (u32::from(q.depth) - 1)) as usize;
@@ -655,9 +707,14 @@ impl<H: Hal> QueuePair<'_, H> {
                     io.counters.rx_dropped += 1;
                 } else {
                     // SAFETY: `id < buffers` and `off + len <= slot_size`, so the range lies in
-                    // the rx pool. The device finished writing it before the completion.
+                    // the rx pool. Completion transfers ownership from the device until repost.
+                    // The queue is exclusively borrowed and only disjoint TX is exposed to
+                    // the callback, which cannot retain the slice beyond its return.
                     let data = unsafe {
-                        core::slice::from_raw_parts(q.pool.virt.add(id * q.slot_size + off), len)
+                        core::slice::from_raw_parts_mut(
+                            q.pool.virt.add(id * q.slot_size + off),
+                            len,
+                        )
                     };
                     more = sink(data, &mut tx);
                     io.counters.rx_frames += 1;
@@ -733,25 +790,45 @@ mod tests {
     }
 
     #[test]
-    fn send_with_fills_dma_or_inline_payload_and_preserves_wire_bytes() {
+    fn fixed_and_variable_sends_fill_dma_or_inline_and_preserve_wire_bytes() {
         for (hal, mut d) in [dev(false, 4), dev(true, 4), c7g_dev(512)] {
             let mut q = d.queue_pair(0);
             // Both LLQ configurations negotiate 256-byte entries with two descriptor slots.
             let inline = 256 - 2 * TX_DESC_SIZE;
-            for len in [inline, inline + 1, q.max_frame(), 60] {
+            let max = q.max_frame();
+            for (reservation, len) in [
+                (inline, inline),
+                (inline + 1, inline + 1),
+                (max, max),
+                (60, 60),
+                (inline, 60),
+                (max, inline + 1),
+                (max, inline),
+                (max, 60),
+            ] {
                 let expected = frame(len, 7);
                 // Each completion makes slot 0 available again.
                 let dst = match &q.io.tx.llq {
-                    Some(l) if len <= inline => l.bounce[2 * TX_DESC_SIZE..].as_ptr(),
+                    Some(l) if reservation <= inline => l.bounce[2 * TX_DESC_SIZE..].as_ptr(),
                     _ => q.io.tx.pool.virt.cast_const(),
                 };
                 let mut calls = 0;
-                q.try_send_with(len, &mut |buf| {
+                let mut fill = |buf: &mut [u8]| {
                     calls += 1;
                     assert_eq!(buf.as_ptr(), dst);
-                    buf.copy_from_slice(&expected);
-                })
-                .expect("send");
+                    assert_eq!(buf.len(), reservation);
+                    buf[..len].copy_from_slice(&expected);
+                    buf[len..].fill(0xab);
+                };
+                if reservation == len {
+                    q.try_send_with(len, &mut fill).expect("fixed");
+                } else {
+                    q.try_send_variable(reservation, &mut |buf| {
+                        fill(buf);
+                        len
+                    })
+                    .expect("variable");
+                }
                 assert_eq!(calls, 1);
                 if let Some(l) = &q.io.tx.llq {
                     let at = usize::from(l.meta) * TX_DESC_SIZE;
@@ -773,6 +850,46 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_reservations_leave_the_queue_and_device_untouched() {
+        for (hal, mut d) in [dev(false, 4), dev(true, 4), c7g_dev(512)] {
+            let mut q = d.queue_pair(0);
+            let barriers = hal.barrier_count();
+            let llq = hal.llq_memory();
+            let free = q.io.tx.free.clone();
+            for max_len in [64, q.max_frame()] {
+                for len in [0, max_len + 1, usize::MAX] {
+                    let mut calls = 0;
+                    q.try_send_variable(max_len, &mut |buf| {
+                        calls += 1;
+                        assert_eq!(buf.len(), max_len);
+                        buf.fill(0xff);
+                        len
+                    })
+                    .expect("cancel");
+                    assert_eq!(calls, 1);
+                    assert_eq!(q.io.tx.free, free);
+                    assert!(!q.io.tx.in_flight.contains(&true));
+                    assert_eq!((q.io.tx.tail, q.io.tx.doorbell_tail), (0, 0));
+                }
+            }
+            assert_eq!(hal.barrier_count(), barriers);
+            assert_eq!(hal.llq_memory(), llq);
+            assert!(hal.tx_doorbells().is_empty());
+            assert!(hal.take_wire_frames().is_empty());
+            assert_eq!(q.poll_tx_completions(1), 0);
+            assert_eq!(q.counters(), EnaCounters::default());
+            q.try_send_variable(60, &mut |buf| {
+                buf.fill(1);
+                buf.len()
+            })
+            .expect("retry");
+            assert_eq!(hal.take_wire_frames(), [(0, vec![1; 60])]);
+            assert_eq!(q.poll_tx_completions(1), 1);
+            assert_eq!(q.io.tx.free, free);
+        }
+    }
+
+    #[test]
     fn send_with_skips_fill_on_invalid_or_full_and_reuses_completed_slots_across_wrap() {
         for llq in [false, true] {
             let (hal, mut d) = dev(llq, 4);
@@ -780,8 +897,10 @@ mod tests {
             let mut q = d.queue_pair(0);
             let cap = q.tx_capacity();
             let mut never = |_: &mut [u8]| panic!("fill called on rejection");
+            let mut never_variable = |_: &mut [u8]| panic!("variable fill called on rejection");
             for len in [0, q.max_frame() + 1, usize::MAX] {
                 assert_eq!(q.try_send_with(len, &mut never), Err(TxFull));
+                assert_eq!(q.try_send_variable(len, &mut never_variable), Err(TxFull));
             }
             assert_eq!(q.tx_free(), cap);
             assert!(hal.tx_doorbells().is_empty());
@@ -796,8 +915,10 @@ mod tests {
                 }
                 assert_eq!(q.tx_free(), 0);
                 assert_eq!(q.try_send_with(60, &mut never), Err(TxFull));
+                assert_eq!(q.try_send_variable(60, &mut never_variable), Err(TxFull));
                 assert_eq!(hal.release_tx_completions(cap), cap);
                 assert_eq!(q.try_send_with(1514, &mut never), Err(TxFull));
+                assert_eq!(q.try_send_variable(1514, &mut never_variable), Err(TxFull));
                 assert_eq!(q.poll_tx_completions(cap), cap);
                 assert_eq!(q.tx_free(), cap);
                 assert_eq!(hal.take_wire_frames(), expected);
@@ -886,11 +1007,13 @@ mod tests {
             let n = q.poll_rx_with_tx(8, |frame, tx| {
                 assert!((start..end).contains(&(frame.as_ptr() as usize)));
                 assert!(!hal.inject_rx_frame(0, b"busy", false));
-                tx.try_send_with(frame.len(), &mut |dst| dst.copy_from_slice(frame)).unwrap();
+                frame.fill(9);
+                tx.try_send_with(frame.len(), &mut |dst| dst.copy_from_slice(frame))
+                    .unwrap();
                 false
             });
             assert_eq!(n, 1);
-            assert_eq!(hal.take_wire_frames(), [(0, vec![7; 512])]);
+            assert_eq!(hal.take_wire_frames(), [(0, vec![9; 512])]);
             assert!(hal.inject_rx_frame(0, b"reposted", false));
             assert!(!hal.inject_rx_frame(0, b"full", false));
             assert_eq!(q.poll_rx(8, &mut |_| {}), q.rx_buffers());

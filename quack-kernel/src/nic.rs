@@ -58,15 +58,15 @@ impl<H: Hal> EnaNic<H> {
     }
 }
 
-fn send_with<H: Hal>(
+fn send_variable<H: Hal>(
     qp: &mut quack_ena::QueuePair<'_, H>,
     len: usize,
-    fill: &mut dyn FnMut(&mut [u8]),
+    fill: &mut dyn FnMut(&mut [u8]) -> usize,
 ) -> Result<(), TxFull> {
     if qp.tx_free() == 0 {
         qp.poll_tx_completions(ENA_POLL_BUDGET);
     }
-    qp.try_send_with(len, fill).map_err(|_| TxFull)
+    qp.try_send_variable(len, fill).map_err(|_| TxFull)
 }
 
 fn receive<H: Hal>(
@@ -99,8 +99,8 @@ impl<H: Hal> NetDevice for EnaNic<H> {
         qp.try_send(frame).map_err(|_| TxFull)
     }
 
-    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
-        send_with(&mut self.dev.queue_pair(self.queue), len, fill)
+    fn try_send_variable(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> Result<(), TxFull> {
+        send_variable(&mut self.dev.queue_pair(self.queue), len, fill)
     }
 
     fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
@@ -204,8 +204,8 @@ impl<H: Hal> NetDevice for EnaQueueNic<H> {
             qp.try_send(frame).map_err(|_| TxFull)
         })
     }
-    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
-        self.with_queue(|qp| send_with(qp, len, fill))
+    fn try_send_variable(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> Result<(), TxFull> {
+        self.with_queue(|qp| send_variable(qp, len, fill))
     }
     fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
         self.with_queue(|qp| receive(qp, budget, sink))

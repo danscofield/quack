@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 
+mod direct;
 #[cfg(any(test, feature = "mock"))]
 pub mod mem;
 #[cfg(any(test, feature = "mock"))]
@@ -60,7 +61,7 @@ pub struct TxFull;
 pub type Transmit<'a> = dyn FnMut(usize, &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> + 'a;
 /// A borrowed RX frame and the disjoint TX queue for synchronous replies.
 /// Return false to stop after this frame, leaving subsequent frames on the device.
-pub type Receive<'a> = dyn FnMut(&[u8], &mut Transmit<'_>) -> bool + 'a;
+pub type Receive<'a> = dyn FnMut(&mut [u8], &mut Transmit<'_>) -> bool + 'a;
 
 /// A layer 2 device the stack runs over.
 pub trait NetDevice {
@@ -80,7 +81,23 @@ pub trait NetDevice {
     ///
     /// # Errors
     /// Returns [`TxFull`] without calling `fill` if no slot is available.
-    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull>;
+    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+        self.try_send_variable(len, &mut |out| {
+            fill(out);
+            len
+        })
+    }
+    /// Reserve `max_len` bytes and submit only the prefix returned by `fill`.
+    /// Returning zero or more than `max_len` cancels the reservation. `Ok`
+    /// means `fill` ran exactly once, including when it cancelled.
+    ///
+    /// # Errors
+    /// Returns [`TxFull`] without calling `fill` if unavailable.
+    fn try_send_variable(
+        &mut self,
+        max_len: usize,
+        fill: &mut dyn FnMut(&mut [u8]) -> usize,
+    ) -> Result<(), TxFull>;
     /// Process up to `budget` completions. The frame is valid until `sink` returns.
     fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize;
     /// Receive without sending immediate replies.
@@ -115,7 +132,7 @@ pub fn dhcp_backoff(attempt: u32) -> CoreDuration {
 pub struct NetCounters {
     /// Frames pulled from the device.
     pub rx_frames: u64,
-    /// Frames handed to smoltcp.
+    /// Frames handed to smoltcp or the direct UDP receiver.
     pub rx_accepted: u64,
     /// Valid frames not addressed to this stack (MAC, IP, or protocol filtering).
     pub rx_filtered: u64,
@@ -131,6 +148,10 @@ pub struct NetCounters {
     pub tx_frames: u64,
     /// Times the device reported [`TxFull`] and the frame was held back.
     pub tx_stalled: u64,
+    /// UDP datagrams consumed directly in an RX slot (subset of `rx_accepted`).
+    pub udp_rx_direct: u64,
+    /// UDP datagrams generated directly in a TX slot (subset of `tx_frames`).
+    pub udp_tx_direct: u64,
 }
 
 impl NetCounters {
@@ -216,6 +237,7 @@ pub struct NetStack<D: NetDevice> {
     iface: Interface,
     sockets: SocketSet<'static>,
     dhcp: Option<SocketHandle>,
+    direct: Option<direct::Direct>,
     forwarded_arp: VecDeque<Arc<[u8]>>,
     pending_tx: Vec<u8>,
     counters: NetCounters,
@@ -276,6 +298,7 @@ impl<D: NetDevice> NetStack<D> {
             iface,
             sockets,
             dhcp: Some(dhcp),
+            direct: None,
             forwarded_arp: VecDeque::new(),
             pending_tx,
             counters,
@@ -406,6 +429,9 @@ impl<D: NetDevice> NetStack<D> {
 
     /// Close and remove a UDP socket. A handle that is already closed is ignored.
     pub fn udp_close(&mut self, handle: UdpSocketHandle) {
+        if self.direct.as_ref().is_some_and(|d| d.handle == handle) {
+            self.direct = None;
+        }
         if self.udp_mut(handle).is_some() {
             self.sockets.remove(handle.0);
         }
@@ -467,6 +493,9 @@ impl<D: NetDevice> NetStack<D> {
 
     /// Run the stack: receive frames, process sockets, transmit, and advance DHCP.
     pub fn poll(&mut self, now: Instant) -> PollResult {
+        if let Some(d) = &mut self.direct {
+            d.now = now;
+        }
         let mut result = PollResult {
             next_deadline: None,
             sockets_changed: false,
@@ -482,6 +511,7 @@ impl<D: NetDevice> NetStack<D> {
                 self.counters.tx_frames += 1;
             }
             self.iface.poll_maintenance(now);
+            let direct_before = self.counters.udp_rx_direct;
             let pulled = self.pull_rx(now, &mut result);
             let mut phy = Phy {
                 rx: None,
@@ -498,6 +528,12 @@ impl<D: NetDevice> NetStack<D> {
             }
             if self.process_dhcp_events(now) {
                 result.address_changed = true;
+            }
+            // Let the woken transport service its batch before pulling more.
+            // Otherwise sustained traffic can starve it and fill the UDP queue.
+            if self.counters.udp_rx_direct != direct_before {
+                result.sockets_changed = true;
+                break;
             }
             if pulled == 0 {
                 break;
@@ -608,7 +644,11 @@ impl<D: NetDevice> NetStack<D> {
         };
         // Forwarded replies were already classified by inject_arp. They are
         // the only frames that need to outlive a device callback.
+        let direct = &mut self.direct;
         while let Some(frame) = self.forwarded_arp.pop_front() {
+            if let (Some(d), Some(c)) = (direct.as_mut(), cidr) {
+                d.learn_arp(&frame, c);
+            }
             if !ingress(&frame, &mut |len, fill| self.device.try_send_with(len, fill), counters) {
                 return 0;
             }
@@ -619,6 +659,12 @@ impl<D: NetDevice> NetStack<D> {
             match classify(frame, mac, cidr, mtu) {
                 Verdict::Accept => {
                     counters.rx_accepted += 1;
+                    if let (Some(d), Some(c)) = (direct.as_mut(), cidr)
+                        && d.receive(frame, mac, c)
+                    {
+                        counters.udp_rx_direct += 1;
+                        return true;
+                    }
                     if let Some(tap) = tap.as_mut()
                         && is_arp_reply(frame)
                     {
@@ -714,6 +760,9 @@ impl<D: NetDevice> NetStack<D> {
             Some(Event::Deconfigured) if self.lease.is_none() => false,
             Some(Event::Deconfigured) => {
                 let had = self.lease.take().is_some();
+                if let Some(d) = &mut self.direct {
+                    d.clear_neighbors();
+                }
                 self.iface.update_ip_addrs(|addrs| addrs.clear());
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.dhcp_attempt = 0;
@@ -725,6 +774,9 @@ impl<D: NetDevice> NetStack<D> {
     }
 
     fn install_address(&mut self, address: Ipv4Cidr, router: Option<Ipv4Addr>) {
+        if let Some(d) = &mut self.direct {
+            d.clear_neighbors();
+        }
         self.iface.update_ip_addrs(|addrs| {
             addrs.clear();
             // Capacity is at least one, so the push cannot fail on an empty list.
@@ -910,7 +962,7 @@ fn classify_ipv4(bytes: &[u8], cidr: Option<Ipv4Cidr>, mtu: usize) -> Verdict {
     let Ok(ip) = Ipv4Packet::new_checked(bytes) else {
         return Verdict::Malformed;
     };
-    if !ip.verify_checksum() {
+    if ip.version() != 4 || !ip.verify_checksum() {
         return Verdict::Malformed;
     }
     if usize::from(ip.total_len()) > mtu {

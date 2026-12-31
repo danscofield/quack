@@ -2,13 +2,13 @@
 //! HTTP/3 error closing, and request dispatch through the axum `Router`
 //! (requirements 8.1 to 8.10 and 13.2).
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::fmt;
 use core::net::SocketAddr;
 use core::time::Duration;
@@ -23,6 +23,7 @@ use quack_counters::{Counter, StatsRegistry};
 use quack_log::Logger;
 use quiche::h3;
 use sha2::Sha256;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 use tower::ServiceExt;
@@ -51,6 +52,8 @@ const H3_MESSAGE_ERROR: u64 = 0x10e;
 const H3_INTERNAL_ERROR: u64 = 0x102;
 /// Receive buffer size.
 const RECV_BUF: usize = 4096;
+/// Bound the work performed outside the server task between wakeups.
+const DIRECT_BATCH: usize = 64;
 
 /// Server settings.
 #[derive(Debug, Clone)]
@@ -147,6 +150,7 @@ impl Stats {
 /// The QUIC server. Create it with [`QuicServer::new`], then call [`QuicServer::run`].
 pub struct QuicServer {
     cfg: QuicConfig,
+    direct_udp: bool,
     qcfg: quiche::Config,
     h3cfg: h3::Config,
     token_key: RetryTokenKey,
@@ -227,6 +231,7 @@ impl QuicServer {
         rng.fill_bytes(&mut cid_key);
         Ok(Self {
             cfg,
+            direct_udp: true,
             qcfg,
             h3cfg,
             token_key,
@@ -249,6 +254,12 @@ impl QuicServer {
         self.ctl.clone()
     }
 
+    /// Disable direct NIC access for comparisons with buffered UDP. Sockets
+    /// without direct support always use the ordinary datagram interface.
+    pub fn set_direct_udp(&mut self, enabled: bool) {
+        self.direct_udp = enabled;
+    }
+
     /// Serve until the socket closes. Returns the error that closed it.
     ///
     /// Must be awaited on a tokio `current_thread` runtime with the time driver enabled.
@@ -262,22 +273,43 @@ impl QuicServer {
 
     async fn run_loop<S: DatagramSocket>(self, sock: S, router: Router) -> SocketError {
         let port = self.cfg.port;
-        let (mut state, mut rx) = self.into_state(router);
-        let mut buf = vec![0u8; RECV_BUF];
+        let idle = Rc::new(Idle::default());
         let mut packets = Packets::new(&sock);
+        if self.direct_udp {
+            let ingress = Rc::clone(&idle);
+            packets.direct = sock.install_direct(move |pkt, from, to| ingress.receive(pkt, from, to));
+        }
+        let (state, mut rx) = self.into_state(router);
+        let mut state = Box::new(state);
+        let mut buf = vec![0u8; RECV_BUF];
         loop {
             enum Ev {
                 Dgram(Result<(usize, SocketAddr), SocketError>),
+                Direct,
                 Timer,
                 Done(Done),
             }
             let deadline = state.next_deadline();
+            // Lend the connection table only while waiting. During an async
+            // flush the callback declines packets and smoltcp buffers them.
+            idle.state.replace(Some(state));
             let ev = tokio::select! {
                 r = sock.recv_from(&mut buf) => Ev::Dgram(r),
+                () = idle.wake.notified(), if packets.direct => Ev::Direct,
                 () = sleep_until_opt(deadline) => Ev::Timer,
                 Some(d) = rx.recv() => Ev::Done(d),
             };
+            state = idle.state.take().expect("server parked its state");
+            // A timer, regular packet or handler can win the same select.
+            // Always service accepted DMA packets before firing old timers.
+            while let Some(serial) = state.ready.pop_front() {
+                if let Err(e) = state.service(serial, &mut packets).await {
+                    return e;
+                }
+            }
+            state.batch = 0;
             let result = match ev {
+                Ev::Direct => continue,
                 Ev::Dgram(Ok((len, from))) => {
                     let local = SocketAddr::new(sock.local_ip(), port);
                     state.on_datagram(&mut buf[..len], from, local, &mut packets).await
@@ -315,6 +347,8 @@ impl QuicServer {
                 conns: BTreeMap::new(),
                 by_cid: BTreeMap::new(),
                 timers: BTreeSet::new(),
+                ready: VecDeque::with_capacity(DIRECT_BATCH),
+                batch: 0,
                 next_serial: 0,
             },
             rx,
@@ -379,6 +413,7 @@ struct Conn {
     requests: BTreeMap<u64, ReqState>,
     pending: Vec<Pending>,
     deadline: Option<Instant>,
+    queued: bool,
 }
 
 /// Separate the application from the connection table so a connection can be
@@ -401,7 +436,53 @@ struct State {
     conns: BTreeMap<u64, Conn>,
     by_cid: BTreeMap<[u8; SCID_LEN], u64>,
     timers: BTreeSet<(Instant, u64)>,
+    ready: VecDeque<u64>,
+    batch: usize,
     next_serial: u64,
+}
+
+/// Per-core handoff. Only the synchronous quiche receive call runs inside
+/// the NIC poller. HTTP/3 dispatch, timers and output stay on the `LocalSet`.
+#[derive(Default)]
+struct Idle {
+    state: RefCell<Option<Box<State>>>,
+    wake: Notify,
+}
+
+impl Idle {
+    fn receive(&self, pkt: &mut [u8], from: SocketAddr, to: SocketAddr) -> bool {
+        // Handshakes, unknown CIDs, path changes and oversized packets retain
+        // the buffered path's parsing, retry and truncation behavior.
+        if pkt.len() > RECV_BUF || pkt.first().is_none_or(|b| b & 0x80 != 0) {
+            return false;
+        }
+        let mut slot = self.state.borrow_mut();
+        let Some(s) = slot.as_deref_mut() else { return false };
+        if s.batch >= DIRECT_BATCH {
+            return false;
+        }
+        let Some(serial) = s.lookup(pkt) else { return false };
+        let Some(c) = s.conns.get_mut(&serial) else { return false };
+        if c.peer != from || !c.conn.is_established() {
+            return false;
+        }
+        // quiche decrypts in place. Even rejected packets cannot be replayed
+        // through smoltcp after this point.
+        if let Err(e) = c.conn.recv(pkt, quiche::RecvInfo { from, to })
+            && e != quiche::Error::Done
+        {
+            s.app.stats.dropped.inc();
+        }
+        if !c.queued {
+            c.queued = true;
+            s.ready.push_back(serial);
+        }
+        s.batch += 1;
+        if s.batch == 1 {
+            self.wake.notify_one();
+        }
+        true
+    }
 }
 
 impl State {
@@ -533,7 +614,7 @@ impl State {
             // frame while its CONNECTION_REFUSED close is flushed.
             self.app.stats.refused.inc();
             let _ = conn.close(false, CONNECTION_REFUSED, b"server busy");
-            return packets.flush(&mut Box::new(conn)).await;
+            return packets.flush(&mut Box::new(conn), from).await;
         }
 
         let serial = self.next_serial;
@@ -554,6 +635,7 @@ impl State {
             requests: BTreeMap::new(),
             pending: Vec::new(),
             deadline: None,
+            queued: false,
         };
         self.conns.insert(serial, c);
         self.service(serial, packets).await
@@ -596,6 +678,7 @@ impl State {
         let Some(c) = self.conns.get_mut(&serial) else {
             return Ok(());
         };
+        c.queued = false;
         if c.h3.is_none() && c.conn.is_established() {
             match h3::Connection::with_transport(&mut c.conn, &self.app.h3cfg) {
                 Ok(h) => c.h3 = Some(h),
@@ -607,7 +690,7 @@ impl State {
             c.h3 = Some(h3c);
         }
 
-        packets.flush(&mut c.conn).await?;
+        packets.flush(&mut c.conn, c.peer).await?;
 
         if let Some(old) = c.deadline.take() {
             self.timers.remove(&(old, serial));
@@ -808,11 +891,12 @@ fn flush_pending(h3c: &mut h3::Connection, conn: &mut Transport, p: &mut Pending
 struct Packets<'a, S> {
     sock: &'a S,
     buf: Box<[u8]>,
+    direct: bool,
 }
 
 impl<'a, S: DatagramSocket> Packets<'a, S> {
     fn new(sock: &'a S) -> Self {
-        Self { sock, buf: vec![0; MAX_UDP_PAYLOAD].into_boxed_slice() }
+        Self { sock, buf: vec![0; MAX_UDP_PAYLOAD].into_boxed_slice(), direct: false }
     }
 
     async fn send(&self, len: usize, dst: SocketAddr) -> Result<(), SocketError> {
@@ -823,11 +907,37 @@ impl<'a, S: DatagramSocket> Packets<'a, S> {
         }
     }
 
-    async fn flush(&mut self, conn: &mut Transport) -> Result<(), SocketError> {
+    /// Generate at most one packet. `None` means the device already sent it.
+    fn generate(&mut self, conn: &mut Transport, peer: SocketAddr) -> quiche::Result<Option<(usize, SocketAddr)>> {
+        if self.direct {
+            let mut result = Ok(None);
+            let reserved = self.sock.try_send_direct(peer, MAX_UDP_PAYLOAD, &mut |slot| {
+                match conn.send(slot) {
+                    Ok((n, info)) if info.to == peer => return n,
+                    Ok((n, info)) => {
+                        // The transport selected a different path. Cancel this
+                        // descriptor and retain the exact datagram for send_to.
+                        self.buf[..n].copy_from_slice(&slot[..n]);
+                        result = Ok(Some((n, info.to)));
+                    }
+                    Err(e) => result = Err(e),
+                }
+                0
+            });
+            if reserved {
+                return result;
+            }
+        }
+        // No route or descriptor: the reusable buffer holds the packet across
+        // backpressure. Never call conn.send twice for the same reservation.
+        conn.send(&mut self.buf).map(|(n, info)| Some((n, info.to)))
+    }
+
+    async fn flush(&mut self, conn: &mut Transport, peer: SocketAddr) -> Result<(), SocketError> {
         loop {
-            // Do not advance quiche or reuse the buffer until the socket is ready.
-            match conn.send(&mut self.buf) {
-                Ok((n, info)) => self.send(n, info.to).await?,
+            match self.generate(conn, peer) {
+                Ok(None) => {}
+                Ok(Some((n, dst))) => self.send(n, dst).await?,
                 Err(quiche::Error::Done) => return Ok(()),
                 Err(_) => {
                     let _ = conn.close(false, TRANSPORT_INTERNAL_ERROR, b"send failed");

@@ -206,6 +206,100 @@ fn run(s: &mut NetStack<MemDevice>, ms: i64) -> PollResult {
 }
 
 #[test]
+fn direct_rx_filters_before_mutation_and_preserves_the_buffered_path() {
+    let shared = Rc::new(RefCell::new(stack()));
+    let sock = UdpSocket::bind(&shared, 8443).unwrap();
+    let other = UdpSocket::bind(&shared, 8444).unwrap();
+    let calls = Rc::new(RefCell::new(0));
+    let count = Rc::clone(&calls);
+    assert!(sock.install_direct(move |payload, from, to| {
+        *count.borrow_mut() += 1;
+        assert_eq!(from, SocketAddrV4::new(PEER, 4000));
+        assert_eq!(to, SocketAddrV4::new(IP, 8443));
+        if payload == b"fallback" {
+            return false;
+        }
+        assert_eq!(payload, b"direct");
+        payload.fill(0);
+        true
+    }));
+    assert!(!other.install_direct(|_, _, _| unreachable!()));
+    let mut s = shared.borrow_mut();
+    let mut bad = udp_frame(8443, b"corrupt");
+    *bad.last_mut().unwrap() ^= 1;
+    s.device_mut().inject(bad);
+    let mut fragment = udp_frame(8443, b"fragment");
+    let mut ip = Ipv4Packet::new_unchecked(&mut fragment[14..]);
+    ip.set_more_frags(true);
+    ip.fill_checksum();
+    s.device_mut().inject(fragment);
+    let mut padded = udp_frame(8443, b"direct");
+    padded.resize(64, 0xaa);
+    s.device_mut().inject(padded);
+    s.device_mut().inject(udp_frame(8444, b"other"));
+    s.device_mut().inject(udp_frame(8443, b"fallback"));
+    assert!(run(&mut s, 1).sockets_changed);
+    assert_eq!(*calls.borrow(), 2);
+    assert_eq!(s.counters().udp_rx_direct, 1);
+    assert_eq!(s.counters().rx_dropped(), 2);
+    let mut out = [0; 16];
+    for (h, expected) in [(other.handle(), &b"other"[..]), (sock.handle(), &b"fallback"[..])] {
+        let (n, _) = s.udp_recv_from(h, &mut out).unwrap();
+        assert_eq!(&out[..n], expected);
+        assert_eq!(s.udp_recv_from(h, &mut out), Err(RecvError::Empty));
+    }
+}
+
+#[test]
+fn direct_tx_resolves_the_next_hop_and_never_advances_on_a_miss_or_stall() {
+    let shared = Rc::new(RefCell::new(stack()));
+    let sock = UdpSocket::bind(&shared, 8443).unwrap();
+    assert!(sock.install_direct(|_, _, _| false));
+    let local = SocketAddrV4::new(PEER, 4000);
+    let remote = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 5000);
+    let mut never = |_: &mut [u8]| panic!("no usable reservation");
+    assert!(!sock.try_send_direct(local, 1350, &mut never));
+    {
+        let mut s = shared.borrow_mut();
+        // Make the peer our gateway. The only ARP reply came from another core.
+        s.set_static_ipv4(Ipv4Cidr::new(IP, 24), Some(PEER));
+        assert!(s.inject_arp(&arp_reply()));
+        run(&mut s, 1);
+        s.device_mut().set_tx_capacity(Some(0));
+    }
+    assert!(!sock.try_send_direct(remote, 1350, &mut never));
+    shared.borrow_mut().device_mut().set_tx_capacity(None);
+    assert!(!sock.try_send_direct(remote, 1473, &mut never));
+    assert!(sock.try_send_direct(remote, 1350, &mut |_| 0));
+    assert!(shared.borrow_mut().device_mut().take_tx().is_empty());
+    for peer in [local, remote] {
+        assert!(sock.try_send_direct(peer, 1350, &mut |buf| {
+            buf[..5].copy_from_slice(b"hello");
+            5
+        }));
+        let frames = shared.borrow_mut().device_mut().take_tx();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].len(), 42 + 5);
+        let eth = EthernetFrame::new_checked(&frames[0][..]).unwrap();
+        assert_eq!(eth.dst_addr(), EthernetAddress(PEER_MAC));
+        let ip = Ipv4Packet::new_checked(eth.payload()).unwrap();
+        assert!(ip.verify_checksum());
+        assert_eq!((ip.src_addr(), ip.dst_addr()), (IP, *peer.ip()));
+        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+        assert!(udp.verify_checksum(&IP.into(), &(*peer.ip()).into()));
+        assert_eq!((udp.src_port(), udp.dst_port()), (8443, peer.port()));
+        assert_eq!(udp.payload(), b"hello");
+    }
+    assert_eq!(shared.borrow().counters().udp_tx_direct, 2);
+    shared.borrow_mut().udp_send_to(sock.handle(), b"queued", local).unwrap();
+    assert!(!sock.try_send_direct(local, 1350, &mut never));
+    run(&mut shared.borrow_mut(), 2);
+    assert!(sock.try_send_direct(local, 1350, &mut |_| 0));
+    run(&mut shared.borrow_mut(), 60_001);
+    assert!(!sock.try_send_direct(remote, 1350, &mut never));
+}
+
+#[test]
 fn backoff_doubles_from_one_to_sixty_four_seconds() {
     let secs: Vec<u64> = (0..9).map(|n| dhcp_backoff(n).as_secs()).collect();
     assert_eq!(secs, [1, 2, 4, 8, 16, 32, 64, 64, 64]);

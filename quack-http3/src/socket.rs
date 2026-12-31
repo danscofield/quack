@@ -46,6 +46,19 @@ pub trait DatagramSocket {
     /// [`SocketError::Unaddressable`] or [`SocketError::Closed`].
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SocketError>;
 
+    /// Optionally deliver validated UDP payloads synchronously while the NIC
+    /// owns the slot. A false callback result leaves the packet untouched for
+    /// `recv_from`. The callback must not call back into this socket.
+    fn install_direct(&self, _handler: impl FnMut(&mut [u8], SocketAddr, SocketAddr) -> bool + 'static) -> bool {
+        false
+    }
+
+    /// Reserve room for a datagram to `dst`. Return false without calling
+    /// `fill` to use `send_to` instead. A zero length cancels the reservation.
+    fn try_send_direct(&self, _dst: SocketAddr, _max: usize, _fill: &mut dyn FnMut(&mut [u8]) -> usize) -> bool {
+        false
+    }
+
     /// The local IP address packets are received on.
     fn local_ip(&self) -> IpAddr;
 }
@@ -63,6 +76,15 @@ impl<D: NetDevice> DatagramSocket for UdpSocket<D> {
             SocketAddr::V4(dst) => UdpSocket::send_to(self, buf, dst).await.map_err(map_err),
             SocketAddr::V6(_) => Err(SocketError::Unaddressable),
         }
+    }
+
+    fn install_direct(&self, mut handler: impl FnMut(&mut [u8], SocketAddr, SocketAddr) -> bool + 'static) -> bool {
+        UdpSocket::install_direct(self, move |buf, from, to| handler(buf, from.into(), to.into()))
+    }
+
+    fn try_send_direct(&self, dst: SocketAddr, max: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> bool {
+        let SocketAddr::V4(dst) = dst else { return false };
+        UdpSocket::try_send_direct(self, dst, max, fill)
     }
 
     fn local_ip(&self) -> IpAddr {

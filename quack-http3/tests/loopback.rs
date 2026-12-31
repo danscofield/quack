@@ -320,6 +320,64 @@ where
 
 // -------------------------------------------------------------------- tests
 
+/// Drive the actual UDP socket and the QUIC server across two smoltcp stacks.
+/// The client-side adapter bridges the existing quiche harness to the wire.
+#[tokio::test(flavor = "current_thread")]
+async fn direct_and_buffered_udp_serve_the_same_http3_requests() {
+    use quack_net::{UdpSocket, link::{ADDR_A, Link}};
+    use std::net::SocketAddrV4;
+
+    for direct in [false, true] {
+        let (log, _) = logger();
+        let mut server = QuicServer::new(
+            config(Duration::from_secs(5), true), Some(&credentials()), &mut String::new(),
+            &mut Rng(0), &StatsRegistry::new(), log,
+        ).unwrap();
+        server.set_direct_udp(direct);
+        let mut link = Link::new();
+        let stack = Rc::clone(&link.a);
+        let sock = UdpSocket::bind(&stack, 4433).unwrap();
+        let client = link.b.borrow_mut().udp_bind(50041).unwrap();
+        let (net, adapter) = network();
+        let mut upstream = adapter.rx.into_inner();
+        let mut c = Client::new(&net, 50041, &[b"h3"]);
+        let downstream = net.clients.borrow()[&c.addr].clone();
+        let pump = async {
+            let mut buf = [0; 1500];
+            let dst = SocketAddrV4::new(ADDR_A.into(), 4433);
+            loop {
+                while let Ok((data, _)) = upstream.try_recv() {
+                    link.b.borrow_mut().udp_send_to(client, &data, dst).unwrap();
+                }
+                link.step();
+                while let Ok((n, from)) = link.b.borrow_mut().udp_recv_from(client, &mut buf) {
+                    assert_eq!(from, dst);
+                    downstream.send(buf[..n].to_vec()).unwrap();
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let scenario = async {
+            c.connect().await;
+            for _ in 0..3 {
+                fetch(&mut c).await;
+            }
+            let counts = stack.borrow().counters();
+            assert_eq!(counts.udp_rx_direct > 0, direct);
+            assert_eq!(counts.udp_tx_direct > 0, direct);
+            assert_eq!(counts.rx_dropped(), 0);
+        };
+        tokio::select! {
+            e = Box::pin(server.run(sock, router())) => panic!("server stopped: {e}"),
+            () = pump => unreachable!(),
+            () = scenario => {}
+        }
+        // Cancelling the server drops its callback and releases the port.
+        let rebound = UdpSocket::bind(&stack, 4433).unwrap();
+        assert!(rebound.install_direct(|_, _, _| false));
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn handshake_alpn_request_and_connection_logs() {
     Box::pin(with_server(config(Duration::from_secs(5), true), |env| async move {

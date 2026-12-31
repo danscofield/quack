@@ -324,7 +324,7 @@ impl<H: PciHal> NetDevice for VirtioNet<H> {
         self.try_send_with(frame.len(), &mut |out| out.copy_from_slice(frame))
     }
 
-    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+    fn try_send_variable(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> Result<(), TxFull> {
         if len > BUF_LEN - NET_HDR_LEN {
             return Err(TxFull);
         }
@@ -338,12 +338,15 @@ impl<H: PciHal> NetDevice for VirtioNet<H> {
         let buf = self.tx.buf_ptr(id);
         // SAFETY: `buf` points at a `BUF_LEN` byte buffer owned by this descriptor, which is
         // free so the device is not reading it; the length check above bounds the slice.
-        unsafe {
+        let used = unsafe {
             core::ptr::write_bytes(buf, 0, NET_HDR_LEN);
-            fill(core::slice::from_raw_parts_mut(buf.add(NET_HDR_LEN), len));
+            fill(core::slice::from_raw_parts_mut(buf.add(NET_HDR_LEN), len))
+        };
+        if used == 0 || used > len {
+            return Ok(());
         }
         self.tx_free &= !(1 << id);
-        self.tx.write_desc(id, (len + NET_HDR_LEN) as u32, 0);
+        self.tx.write_desc(id, (used + NET_HDR_LEN) as u32, 0);
         self.tx.push_avail(&self.hal, id);
         self.tx.kick(&self.hal);
         Ok(())
@@ -357,10 +360,10 @@ impl<H: PciHal> NetDevice for VirtioNet<H> {
             let len = (len as usize).min(BUF_LEN);
             let mut more = true;
             if len > NET_HDR_LEN {
-                // SAFETY: the device finished writing this buffer (it is in the used ring)
-                // and `len <= BUF_LEN`.
+                // SAFETY: this used RX descriptor is exclusively ours until
+                // repost, disjoint from TX, and `len <= BUF_LEN`.
                 let frame = unsafe {
-                    core::slice::from_raw_parts(
+                    core::slice::from_raw_parts_mut(
                         self.rx.buf_ptr(id).add(NET_HDR_LEN),
                         len - NET_HDR_LEN,
                     )
