@@ -123,8 +123,9 @@ fn core_setup(core: usize) {
 /// Executor hook: runs on every core before its runtime starts.
 fn per_core_init(core: usize) {
     core_setup(core);
-    if let Some(dev) = global().devices.get(core).and_then(TakeOnce::take) {
-        poller::install(core, dev);
+    let devices = &global().devices;
+    if let Some(dev) = devices.get(core).and_then(TakeOnce::take) {
+        poller::install(core, devices.len(), dev);
     }
 }
 

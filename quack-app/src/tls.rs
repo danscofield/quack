@@ -24,6 +24,12 @@ use quack_shim::tls::{TlsTemplate, set_thread_pointer};
 /// `sizeof(struct pthread)` in the musl linked by the Rust `aarch64-unknown-linux-musl`
 /// target (musl 1.2.5): `__init_tp` sets the thread pointer to its argument plus this.
 const MUSL_PTHREAD_SIZE: usize = 0xc8;
+/// Offset of `void **tsd` in musl 1.2.5's `struct pthread` (aarch64, `TLS_ABOVE_TP`).
+/// `pthread_setspecific` loads it from `[tp - 0x58]`.
+const MUSL_PTHREAD_TSD: usize = 0x70;
+const _: () = assert!(MUSL_PTHREAD_SIZE - MUSL_PTHREAD_TSD == 0x58);
+/// musl `PTHREAD_KEYS_MAX`: the length of each thread's `tsd` array.
+const MUSL_PTHREAD_KEYS_MAX: usize = 128;
 
 // Linux auxiliary vector keys and AArch64 `AT_HWCAP` bits.
 const AT_NULL: usize = 0;
@@ -198,10 +204,30 @@ pub fn install_for_this_core() {
     let Some(tp) = (unsafe { template.instantiate(block.add(prefix)) }) else { fatal("cannot instantiate TLS") };
     // SAFETY: `tp` comes from `instantiate` and the block is never freed.
     unsafe { set_thread_pointer(tp) };
-    // SAFETY: the `MUSL_PTHREAD_SIZE` bytes below `tp` are zeroed, owned by this core, and
+    // SAFETY: `prefix >= MUSL_PTHREAD_SIZE`, so the descriptor starts inside `block`.
+    let desc = unsafe { block.add(prefix - MUSL_PTHREAD_SIZE) };
+    // SAFETY: the `MUSL_PTHREAD_SIZE` bytes at `desc` are zeroed, owned by this core, and
     // never freed. `__init_tp` writes the descriptor there, stores `tp` in `TPIDR_EL0`, and
     // issues `set_tid_address`, which the shim answers with the core's tid.
-    if unsafe { __init_tp(block.add(prefix - MUSL_PTHREAD_SIZE)) } < 0 {
+    if unsafe { __init_tp(desc) } < 0 {
         fatal("musl thread descriptor setup failed");
     }
+    install_tsd(desc);
+}
+
+/// Gives the core's musl descriptor its own thread-specific-data array, as `pthread_create`
+/// does. `__init_tp` leaves `tsd` null, and musl's `pthread_key_create` only fills it in for
+/// the calling thread. Rust `std` registers thread-local destructors through one global
+/// pthread key, so without this every core but the one that created the key faults in
+/// `pthread_setspecific` (a read at `tsd[key]`, near address 0).
+fn install_tsd(desc: *mut u8) {
+    let Ok(l) = Layout::array::<*mut u8>(MUSL_PTHREAD_KEYS_MAX) else { fatal("invalid TSD layout") };
+    // SAFETY: the layout has nonzero size.
+    let tsd = unsafe { alloc::alloc::alloc_zeroed(l) };
+    if tsd.is_null() {
+        fatal("out of memory for thread-specific data");
+    }
+    // SAFETY: `desc` is this core's musl descriptor (`MUSL_PTHREAD_SIZE` bytes, pointer
+    // aligned), and `tsd` is a zeroed, leaked array of `PTHREAD_KEYS_MAX` pointers.
+    unsafe { desc.add(MUSL_PTHREAD_TSD).cast::<*mut u8>().write(tsd) };
 }

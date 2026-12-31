@@ -5,7 +5,9 @@
 use crate::app::{log, stats};
 use crate::device::CoreNic;
 use crate::stats::{ENA_NAMES, LOG_DROPPED, Mirror, MirrorSet, NET_NAMES, ena_values, net_values};
+use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::{RefCell, UnsafeCell};
 use core::net::Ipv4Addr;
 use core::sync::atomic::Ordering;
@@ -19,6 +21,27 @@ use std::sync::{Mutex, PoisonError};
 /// The address core 0 obtained from DHCP. Other cores adopt it, since RSS spreads clients over
 /// all queues but the machine has one IPv4 address.
 static LEASE: Mutex<Option<Lease>> = Mutex::new(None);
+
+/// ARP replies forwarded from other cores. RSS hashes IP headers, so the device delivers an ARP
+/// reply to one queue only, while every core sends ARP requests of its own: without
+/// forwarding, a core whose replies land elsewhere never resolves a neighbor and cannot answer.
+static ARP_INBOX: [Mutex<VecDeque<Vec<u8>>>; MAX_CORES] = [const { Mutex::new(VecDeque::new()) }; MAX_CORES];
+/// Replies kept per inbox; older ones are dropped (a core polls at least every millisecond).
+const ARP_INBOX_MAX: usize = 16;
+
+/// Copies an ARP reply received on core `from` to the inboxes of the other `cores` cores.
+fn forward_arp(from: usize, cores: usize, frame: &[u8]) {
+    for (core, inbox) in ARP_INBOX.iter().enumerate().take(cores) {
+        if core == from {
+            continue;
+        }
+        let mut q = inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if q.len() >= ARP_INBOX_MAX {
+            q.pop_front();
+        }
+        q.push_back(frame.to_vec());
+    }
+}
 
 /// Everything one core keeps next to its network stack.
 pub struct CoreState {
@@ -34,7 +57,13 @@ pub struct CoreState {
     drain: Option<DrainHandle>,
     open: usize,
     next_deadline_us: Option<u64>,
+    /// Calls to `poll`, for the heartbeat.
+    polls: u64,
+    next_heartbeat_us: u64,
 }
+
+/// Interval of the per-core heartbeat line (poll count and receive ring state).
+const HEARTBEAT_US: u64 = 10_000_000;
 
 struct Slot(UnsafeCell<Option<CoreState>>);
 // SAFETY: slot `n` is only accessed by core `n` (see `with_core`).
@@ -54,10 +83,14 @@ fn instant(now_us: u64) -> Instant {
 }
 
 /// Creates this core's network stack over `device` (which starts DHCP) and stores it in the
-/// core's slot. Call on that core.
-pub fn install(core: usize, device: CoreNic) {
+/// core's slot. `cores` is the number of cores with a stack, which share ARP replies. Call on
+/// that core.
+pub fn install(core: usize, cores: usize, device: CoreNic) {
     let mut stack = NetStack::new(device, instant(platform::now_micros()));
     stack.set_log(|line| log().warn("net", format_args!("{line}")));
+    if cores > 1 {
+        stack.set_arp_reply_tap(move |frame| forward_arp(core, cores, frame));
+    }
     let reg = stats();
     let st = CoreState {
         core,
@@ -73,6 +106,8 @@ pub fn install(core: usize, device: CoreNic) {
         drain: None,
         open: 0,
         next_deadline_us: None,
+        polls: 0,
+        next_heartbeat_us: platform::now_micros().saturating_add(HEARTBEAT_US),
     };
     // SAFETY: called once on core `core` before its runtime starts.
     unsafe { *SLOTS[core].0.get() = Some(st) };
@@ -92,8 +127,12 @@ pub fn set_drain(core: usize, handle: DrainHandle) {
 impl CoreState {
     fn poll(&mut self) -> bool {
         let now_us = platform::now_micros();
+        let forwarded = core::mem::take(&mut *ARP_INBOX[self.core].lock().unwrap_or_else(PoisonError::into_inner));
         let (result, addr, lease, counters, driver) = {
             let mut s = self.stack.borrow_mut();
+            for frame in &forwarded {
+                s.inject_arp(frame);
+            }
             let result = s.poll(instant(now_us));
             (result, s.ipv4_addr(), s.lease().cloned(), s.counters(), s.device_mut().driver_counters())
         };
@@ -107,6 +146,22 @@ impl CoreState {
         }
         self.track_address(addr, lease);
         self.track_connections();
+        self.polls += 1;
+        if now_us >= self.next_heartbeat_us {
+            self.next_heartbeat_us = now_us.saturating_add(HEARTBEAT_US);
+            let rx = self.stack.borrow_mut().device_mut().rx_debug();
+            log().info(
+                "net",
+                format_args!(
+                    "core {}: polls {}, net rx {} tx {}; {}",
+                    self.core,
+                    self.polls,
+                    counters.rx_frames,
+                    counters.tx_frames,
+                    rx.as_deref().unwrap_or("no driver state")
+                ),
+            );
+        }
         let moved = counters.rx_frames != self.last_rx || counters.tx_frames != self.last_tx;
         (self.last_rx, self.last_tx) = (counters.rx_frames, counters.tx_frames);
         moved || result.sockets_changed || result.address_changed

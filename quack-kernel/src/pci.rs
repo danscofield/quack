@@ -154,11 +154,11 @@ impl Ecam {
 impl ConfigSpace for Ecam {
     fn read32(&self, bus: u8, dev: u8, func: u8, off: u16) -> u32 {
         // SAFETY: `new` guarantees the window is mapped; the address is 4-aligned.
-        unsafe { core::ptr::read_volatile(self.addr(bus, dev, func, off) as *const u32) }
+        unsafe { crate::mmio::read32(self.addr(bus, dev, func, off)) }
     }
     fn write32(&self, bus: u8, dev: u8, func: u8, off: u16, val: u32) {
         // SAFETY: as for `read32`.
-        unsafe { core::ptr::write_volatile(self.addr(bus, dev, func, off) as *mut u32, val) }
+        unsafe { crate::mmio::write32(self.addr(bus, dev, func, off), val) }
     }
 }
 #[cfg(test)]

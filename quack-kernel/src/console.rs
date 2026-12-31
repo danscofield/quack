@@ -38,10 +38,10 @@ impl Pl011 {
     fn put(&mut self, b: u8) {
         for _ in 0..SPIN_LIMIT {
             // SAFETY: `new` guarantees `base` maps the PL011 registers.
-            let fr = unsafe { core::ptr::read_volatile((self.base + Self::FR) as *const u32) };
+            let fr = unsafe { crate::mmio::read32((self.base + Self::FR) as u64) };
             if fr & Self::FR_TXFF == 0 {
                 // SAFETY: as above.
-                unsafe { core::ptr::write_volatile((self.base + Self::DR) as *mut u32, u32::from(b)) };
+                unsafe { crate::mmio::write32((self.base + Self::DR) as u64, u32::from(b)) };
                 return;
             }
         }
@@ -82,25 +82,25 @@ impl Ns16550 {
     }
 
     fn read(&self, reg: usize) -> u32 {
-        let addr = self.base + reg * self.stride;
+        let addr = (self.base + reg * self.stride) as u64;
         // SAFETY: `new` guarantees the block is mapped; width matches the SPCR access size.
         unsafe {
             match self.stride {
-                1 => u32::from(core::ptr::read_volatile(addr as *const u8)),
-                2 => u32::from(core::ptr::read_volatile(addr as *const u16)),
-                _ => core::ptr::read_volatile(addr as *const u32),
+                1 => u32::from(crate::mmio::read8(addr)),
+                2 => u32::from(crate::mmio::read16(addr)),
+                _ => crate::mmio::read32(addr),
             }
         }
     }
 
     fn write_reg(&mut self, reg: usize, v: u8) {
-        let addr = self.base + reg * self.stride;
+        let addr = (self.base + reg * self.stride) as u64;
         // SAFETY: as in `read`.
         unsafe {
             match self.stride {
-                1 => core::ptr::write_volatile(addr as *mut u8, v),
-                2 => core::ptr::write_volatile(addr as *mut u16, u16::from(v)),
-                _ => core::ptr::write_volatile(addr as *mut u32, u32::from(v)),
+                1 => crate::mmio::write8(addr, v),
+                2 => crate::mmio::write16(addr, u16::from(v)),
+                _ => crate::mmio::write32(addr, u32::from(v)),
             }
         }
     }

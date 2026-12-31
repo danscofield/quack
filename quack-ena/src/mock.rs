@@ -24,6 +24,7 @@
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -72,6 +73,9 @@ pub struct MockConfig {
     pub reset_delay: Duration,
     /// RSS indirection table size, as log2 (min, max).
     pub rss_table_log2: (u16, u16),
+    /// Advertise and accept `RSS_HASH_FUNCTION`. Graviton ENA functions do not: the feature
+    /// bit is clear and `GET_FEATURE` returns `UNSUPPORTED_OPCODE`.
+    pub rss_hash_configurable: bool,
 }
 
 impl Default for MockConfig {
@@ -87,6 +91,7 @@ impl Default for MockConfig {
             admin_cmd_timeout_100ms: 3,
             reset_delay: Duration::from_millis(50),
             rss_table_log2: (2, 7),
+            rss_hash_configurable: true,
         }
     }
 }
@@ -173,6 +178,8 @@ struct DeviceState {
     auto_tx_completion: bool,
     pending_tx: VecDeque<(usize, TxCdesc)>,
     barriers: u64,
+    /// Lines passed to `Hal::log`.
+    log_lines: Vec<String>,
     /// BAR2 contents (LLQ entries), grown on write.
     llq_mem: Vec<u8>,
     allocs: Vec<(usize, Layout)>,
@@ -313,6 +320,12 @@ impl MockHal {
         self.st.borrow().barriers
     }
 
+    /// Diagnostic lines the driver passed to `Hal::log`, oldest first.
+    #[must_use]
+    pub fn log_lines(&self) -> Vec<String> {
+        self.st.borrow().log_lines.clone()
+    }
+
     /// Host-attribute descriptor from the last `SET_FEATURE(HOST_ATTR_CONFIG)`.
     #[must_use]
     pub fn host_attr(&self) -> Option<HostAttrDesc> {
@@ -418,6 +431,10 @@ impl Hal for MockHal {
     fn barrier_write(&self) {
         self.st.borrow_mut().barriers += 1;
     }
+
+    fn log(&self, args: core::fmt::Arguments<'_>) {
+        self.st.borrow_mut().log_lines.push(alloc::format!("{args}"));
+    }
 }
 
 impl DeviceState {
@@ -462,7 +479,8 @@ impl DeviceState {
             return u32::MAX;
         }
         match off {
-            regs::VERSION_OFF => 2 << regs::VERSION_MAJOR_SHIFT,
+            // Device version 0.10, as Nitro ENA functions report.
+            regs::VERSION_OFF => 10,
             regs::CONTROLLER_VERSION_OFF => {
                 (1 << regs::CONTROLLER_VERSION_MAJOR_SHIFT)
                     | (0x42 << regs::CONTROLLER_VERSION_IMPL_ID_SHIFT)
@@ -729,10 +747,12 @@ impl DeviceState {
             feature::MTU,
             feature::AENQ_CONFIG,
             feature::HOST_ATTR_CONFIG,
-            feature::RSS_HASH_FUNCTION,
             feature::RSS_INDIRECTION_TABLE_CONFIG,
         ] {
             m |= 1 << f;
+        }
+        if cfg.rss_hash_configurable {
+            m |= 1 << feature::RSS_HASH_FUNCTION;
         }
         if cfg.queue_ext {
             m |= 1 << feature::MAX_QUEUES_EXT;
@@ -822,7 +842,7 @@ impl DeviceState {
                     | (1 << admin::aenq_group::KEEP_ALIVE),
                 enabled_groups: 0,
             })),
-            feature::RSS_HASH_FUNCTION => Ok(enc(&RssHashFunction {
+            feature::RSS_HASH_FUNCTION if cfg.rss_hash_configurable => Ok(enc(&RssHashFunction {
                 supported_func: admin::HASH_TOEPLITZ | admin::HASH_CRC32,
                 selected_func: admin::HASH_TOEPLITZ,
                 init_val: 0,
@@ -849,7 +869,16 @@ impl DeviceState {
                 }
                 self.mtu_set = Some(m);
             }
-            feature::HOST_ATTR_CONFIG => self.host_attr = Some(entry.feature_payload()),
+            feature::HOST_ATTR_CONFIG => {
+                // Like the Nitro device, reject an `os_type` outside `ena_admin_os_type`.
+                let attr: HostAttrDesc = entry.feature_payload();
+                let mut os_type = [0u8; 4];
+                self.read_dma(attr.os_info_ba.phys(), &mut os_type);
+                if !(1..=admin::OS_TYPE_GROUPS_NUM).contains(&u32::from_le_bytes(os_type)) {
+                    return Err(status::ILLEGAL_PARAMETER);
+                }
+                self.host_attr = Some(attr);
+            }
             feature::AENQ_CONFIG => {
                 let a = entry.feature_payload::<AenqFeatureDesc>();
                 self.aenq_enabled = Some(a.enabled_groups);
@@ -876,7 +905,7 @@ impl DeviceState {
                 }
                 self.llq_enabled = Some(want);
             }
-            feature::RSS_HASH_FUNCTION => {
+            feature::RSS_HASH_FUNCTION if cfg.rss_hash_configurable => {
                 let f = entry.feature_payload::<RssHashFunction>();
                 if f.selected_func == 0
                     || f.selected_func & !(admin::HASH_TOEPLITZ | admin::HASH_CRC32) != 0
@@ -918,7 +947,7 @@ impl DeviceState {
         let words = u32::from(c.cq_caps_2 & admin::CQ_CAPS_2_ENTRY_SIZE_WORDS_MASK);
         if !is_pow2(c.cq_depth)
             || u32::from(c.cq_depth) > cfg.max_queue_depth
-            || (words != 4 && words != 8)
+            || !matches!(words, 2 | 4 | 8)
         {
             return Err(status::ILLEGAL_PARAMETER);
         }
@@ -971,6 +1000,17 @@ impl DeviceState {
         }
         if !llq && c.sq_ba.phys() == 0 {
             return Err(status::MALFORMED_REQUEST);
+        }
+        // As seen on a Graviton instance: a tx SQ needs 8-byte CQ entries (the tx completion
+        // descriptor size) and fails with UNKNOWN_ERROR otherwise. Rx takes 16 or 32.
+        let cq_entry = self.cqs[usize::from(c.cq_idx)].as_ref().map_or(0, |q| q.entry_bytes);
+        let entry_ok = if dir == admin::SQ_DIRECTION_TX {
+            cq_entry == io::TX_CDESC_SIZE
+        } else {
+            matches!(cq_entry, 16 | 32)
+        };
+        if !entry_ok {
+            return Err(status::UNKNOWN_ERROR);
         }
         let idx = self.sqs.len();
         self.sqs.push(Some(SqState {
@@ -1473,7 +1513,8 @@ mod tests {
                 opcode: opcode::CREATE_CQ,
                 flags: 0,
             },
-            cq_caps_2: 4,
+            // Entry size in words follows the completion descriptor: 2 for tx, 4 for rx.
+            cq_caps_2: if dir == admin::SQ_DIRECTION_TX { 2 } else { 4 },
             cq_depth: depth,
             cq_ba: MemAddr::new(cq.phys),
             ..CreateCqCmd::zeroed()
@@ -1529,12 +1570,9 @@ mod tests {
             );
             hal.mmio_write32(BAR_REGS, sqr.sq_doorbell_offset as usize, u32::from(i + 1));
         }
+        // Tx CQ entries are 8 bytes, the size of the tx completion descriptor.
         let c0: TxCdesc = get(cq, 0);
-        // CQ entries are 16 bytes (4 words) regardless of the 8-byte tx completion.
-        let c1 = TxCdesc::read_from(
-            // SAFETY: the CQ holds 8 entries of 16 bytes.
-            unsafe { core::slice::from_raw_parts(cq.virt.add(16), 16) },
-        );
+        let c1: TxCdesc = get(cq, 1);
         assert_eq!(
             (c0.req_id, c0.status, c0.flags & TX_CDESC_PHASE),
             (100, TX_STATUS_ERROR, 1)

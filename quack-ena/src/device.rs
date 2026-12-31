@@ -21,6 +21,7 @@ use crate::admin::{
     LlqDesc, MemAddr, MtuDesc, QueueExtFeature, QueueFeature, RssHashFunction, RssIndTable,
     RssIndTableEntry, feature, opcode,
 };
+use crate::diag::{DevSts, Mac, ena_log, feature_name, opcode_name, status_name};
 use crate::hal::{DmaBuf, Hal};
 use crate::io::{RX_CDESC_BASE_SIZE, RX_DESC_SIZE, TX_CDESC_SIZE, TX_DESC_SIZE};
 use crate::queue::{EnaCounters, QueueIo, QueuePair};
@@ -44,9 +45,19 @@ const DEFAULT_ADMIN_TIMEOUT: Duration = Duration::from_secs(3);
 const CAPS_TIMEOUT_UNIT: Duration = Duration::from_millis(100);
 /// Size of the host information page.
 const HOST_INFO_PAGE: usize = 4096;
-/// Completion queue entry size in 32-bit words. The admin header lists 4 and 8 as valid values,
-/// so the 8-byte tx completion descriptor sits in a 16-byte entry.
-const CQ_ENTRY_WORDS: u8 = 4;
+/// Completion queue entry size in 32-bit words for an SQ `direction`: the size of that
+/// direction's completion descriptor, as `ena_com_create_io_cq` in Linux and DPDK computes it
+/// (2 for tx, 4 for rx). The admin header comment lists only 4 and 8. On a Graviton instance,
+/// a tx SQ bound to a 4-word CQ was rejected with status 6.
+const fn cq_entry_words(direction: u8) -> u8 {
+    if direction == admin::SQ_DIRECTION_TX {
+        (TX_CDESC_SIZE / 4) as u8
+    } else {
+        (RX_CDESC_BASE_SIZE / 4) as u8
+    }
+}
+/// `msix_vector` for a CQ with no interrupt vector (DPDK passes -1 for polled queues).
+const NO_MSIX_VECTOR: u32 = u32::MAX;
 /// Largest number of queue pairs the driver will create.
 pub const MAX_QUEUE_PAIRS: usize = 32;
 
@@ -183,8 +194,9 @@ pub struct QueuePairInfo {
 /// RSS configuration applied in the `Rss` step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RssInfo {
-    /// `HASH_TOEPLITZ` or `HASH_CRC32`.
-    pub hash_function: u32,
+    /// `HASH_TOEPLITZ` or `HASH_CRC32`, or `None` when the device does not let the driver
+    /// choose and keeps its default hash.
+    pub hash_function: Option<u32>,
     /// Indirection table: rx SQ index per entry.
     pub table: Vec<u16>,
 }
@@ -222,6 +234,30 @@ fn poll_until<H: Hal>(hal: &H, timeout: Duration, mut done: impl FnMut() -> bool
         }
         hal.sleep(POLL_INTERVAL);
     }
+}
+
+/// Poll BAR0 register `off` until `done(value)` holds. Returns the satisfying value, or on
+/// timeout the last value read so the caller can report it.
+fn poll_reg<H: Hal>(
+    hal: &H,
+    timeout: Duration,
+    off: usize,
+    done: impl Fn(u32) -> bool,
+) -> Result<u32, u32> {
+    let mut last = 0;
+    if poll_until(hal, timeout, || {
+        last = hal.mmio_read32(BAR_REGS, off);
+        done(last)
+    }) {
+        Ok(last)
+    } else {
+        Err(last)
+    }
+}
+
+/// Milliseconds elapsed since `start`, for log lines.
+fn ms_since<H: Hal>(hal: &H, start: crate::hal::Instant) -> u128 {
+    hal.now().saturating_duration_since(start).as_millis()
 }
 
 fn dma_write<T: Wire>(buf: &DmaBuf, v: &T) {
@@ -265,9 +301,12 @@ impl AdminQueue {
         hal.barrier_write();
         hal.mmio_write32(BAR_REGS, regs::AQ_DB_OFF, u32::from(self.tail));
 
+        let op = entry.common().opcode;
+        let start = hal.now();
         let cslot = (self.acq_head % u32::from(ADMIN_DEPTH)) as usize;
         let phase = (self.acq_head / u32::from(ADMIN_DEPTH)) % 2 == 0;
         let mut found = None;
+        let mut last = AcqEntry([0; admin::ACQ_ENTRY_SIZE]);
         let ok = poll_until(hal, self.timeout, || {
             // SAFETY: `cslot < ADMIN_DEPTH` and the ACQ allocation holds `ADMIN_DEPTH` entries.
             let raw = unsafe {
@@ -278,6 +317,7 @@ impl AdminQueue {
                     .read_volatile()
             };
             let e = AcqEntry(raw);
+            last = e;
             if e.phase() == phase {
                 found = Some(e);
                 true
@@ -286,6 +326,20 @@ impl AdminQueue {
             }
         });
         let Some(c) = found.filter(|_| ok) else {
+            let lc = last.common();
+            ena_log!(
+                hal,
+                "admin {} (opcode {op}) id {id} timed out after {} ms: ACQ slot {cslot} phase {} \
+                 (want {}), command {:#x}, status {}, AQ tail {}, DEV_STS {}",
+                opcode_name(op),
+                ms_since(hal, start),
+                u8::from(last.phase()),
+                u8::from(phase),
+                lc.command,
+                lc.status,
+                self.tail,
+                DevSts(hal.mmio_read32(BAR_REGS, regs::DEV_STS_OFF)),
+            );
             return Err(CmdError::Timeout);
         };
         self.acq_head = self.acq_head.wrapping_add(1);
@@ -293,9 +347,23 @@ impl AdminQueue {
         if common.command & admin::COMMAND_ID_MASK != id {
             // Completions arrive in order for a single in-flight command, so this is a
             // protocol violation.
+            ena_log!(
+                hal,
+                "admin {} (opcode {op}) id {id}: completion carries command id {:#x}",
+                opcode_name(op),
+                common.command & admin::COMMAND_ID_MASK,
+            );
             return Err(CmdError::Status(admin::status::UNKNOWN_ERROR));
         }
         if common.status != admin::status::SUCCESS {
+            ena_log!(
+                hal,
+                "admin {} (opcode {op}) id {id} failed: status {} ({}), extended status {:#x}",
+                opcode_name(op),
+                common.status,
+                status_name(common.status),
+                common.extended_status,
+            );
             return Err(CmdError::Status(common.status));
         }
         Ok(c)
@@ -340,7 +408,10 @@ impl AdminQueue {
         version: u8,
     ) -> Result<T, CmdError> {
         let hdr = Self::feature_header(opcode::GET_FEATURE, id, version, None);
-        Ok(self.execute(hal, AqEntry::new(&hdr))?.body::<T>())
+        let c = self.execute(hal, AqEntry::new(&hdr)).inspect_err(|_| {
+            ena_log!(hal, "  (GET_FEATURE {} id {id} version {version})", feature_name(id));
+        })?;
+        Ok(c.body::<T>())
     }
 
     fn set_feature<H: Hal, T: Wire>(
@@ -352,7 +423,9 @@ impl AdminQueue {
     ) -> Result<(), CmdError> {
         let hdr = Self::feature_header(opcode::SET_FEATURE, id, 0, ctrl);
         let e = AqEntry::new(&hdr).with_feature_payload(payload);
-        self.execute(hal, e).map(|_| ())
+        self.execute(hal, e).map(|_| ()).inspect_err(|_| {
+            ena_log!(hal, "  (SET_FEATURE {} id {id})", feature_name(id));
+        })
     }
 }
 
@@ -392,6 +465,16 @@ impl<H: Hal> EnaDevice<H> {
         if !pci.is_ena() {
             return Err(EnaError::NoDevice);
         }
+        ena_log!(
+            &hal,
+            "probing {:02x}:{:02x}.{} ({:04x}:{:04x}), LLQ BAR {}, config {cfg:?}",
+            pci.bus,
+            pci.device,
+            pci.function,
+            pci.vendor_id,
+            pci.device_id,
+            if pci.has_llq_bar { "mapped" } else { "absent" },
+        );
         step_probe(&hal)?;
         let caps = step_reset(&hal)?;
         let mut admin = step_admin_queue(&hal, caps)?;
@@ -407,14 +490,24 @@ impl<H: Hal> EnaDevice<H> {
             .min(limits.max_pairs as usize);
         let queues = step_create_queues(&hal, &mut admin, &caps, &cfg, &limits, llq, pairs)?;
         let rss = if queues.len() > 1 {
-            Some(step_rss(&hal, &mut admin, &caps, &queues)?)
+            step_rss(&hal, &mut admin, &caps, attrs.supported_features, &queues)?
         } else {
             None
         };
         let io = queues
             .iter()
             .map(|q| QueueIo::build(&hal, &caps, q, llq.as_ref(), attrs.mtu))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .inspect_err(|e| ena_log!(&hal, "queue setup failed (MTU {}): {e}", attrs.mtu))?;
+        ena_log!(
+            &hal,
+            "ready: MAC {}, MTU {}, {} queue pair(s), tx {}, RSS {}",
+            Mac(attrs.mac),
+            attrs.mtu,
+            queues.len(),
+            if llq.is_some() { "LLQ" } else { "host memory" },
+            rss.as_ref().map_or("off", |_| "on"),
+        );
         Ok(Self {
             hal,
             pci,
@@ -530,11 +623,14 @@ fn step_probe<H: Hal>(hal: &H) -> Result<(), EnaError> {
         regs::MMIO_REG_READ_OFF,
         u32::from(req_id) | (regs::VERSION_OFF as u32) << regs::MMIO_REG_READ_REG_OFF_SHIFT,
     );
+    let start = hal.now();
     let mut version = None;
+    let mut last = admin::MmioReadLessResp::read_from(&[0; 8]);
     let ok = poll_until(hal, MMIO_READ_TIMEOUT, || {
         // SAFETY: `resp` is an 8-byte allocation, the size of the response structure.
         let raw = unsafe { resp.virt.cast::<[u8; 8]>().read_volatile() };
         let r = admin::MmioReadLessResp::read_from(&raw);
+        last = r;
         if r.req_id == req_id && usize::from(r.reg_off) == regs::VERSION_OFF {
             version = Some(r.reg_val);
             true
@@ -542,12 +638,45 @@ fn step_probe<H: Hal>(hal: &H) -> Result<(), EnaError> {
             false
         }
     });
+    let waited = ms_since(hal, start);
     match version.filter(|_| ok) {
-        None => Err(EnaError::Timeout { step }),
-        Some(v) if v & regs::VERSION_MAJOR_MASK == 0 => {
-            Err(EnaError::Unsupported("device reports no register version"))
+        None => {
+            ena_log!(
+                hal,
+                "probe: no readless response for VERSION after {waited} ms (response buffer \
+                 {:#x}: req_id {:#x} reg_off {:#x} val {:#x}); direct reads: VERSION {:#010x}, \
+                 CONTROLLER_VERSION {:#010x}, DEV_STS {}",
+                resp.phys,
+                last.req_id,
+                last.reg_off,
+                last.reg_val,
+                hal.mmio_read32(BAR_REGS, regs::VERSION_OFF),
+                hal.mmio_read32(BAR_REGS, regs::CONTROLLER_VERSION_OFF),
+                DevSts(hal.mmio_read32(BAR_REGS, regs::DEV_STS_OFF)),
+            );
+            Err(EnaError::Timeout { step })
         }
-        Some(_) => Ok(()),
+        // Like Linux `ena_com_validate_version`, only an all-ones value is invalid. Shipping
+        // devices report version 0.10, so a zero major version is normal.
+        Some(u32::MAX) => {
+            ena_log!(hal, "probe: readless VERSION read returned all ones after {waited} ms");
+            Err(EnaError::Unsupported("device returned all ones for the version register"))
+        }
+        Some(v) => {
+            let c = hal.mmio_read32(BAR_REGS, regs::CONTROLLER_VERSION_OFF);
+            ena_log!(
+                hal,
+                "device version {}.{}, controller version {}.{}.{} impl {:#x} (readless read \
+                 answered in {waited} ms)",
+                (v & regs::VERSION_MAJOR_MASK) >> regs::VERSION_MAJOR_SHIFT,
+                v & regs::VERSION_MINOR_MASK,
+                (c & regs::CONTROLLER_VERSION_MAJOR_MASK) >> regs::CONTROLLER_VERSION_MAJOR_SHIFT,
+                (c & regs::CONTROLLER_VERSION_MINOR_MASK) >> regs::CONTROLLER_VERSION_MINOR_SHIFT,
+                c & regs::CONTROLLER_VERSION_SUBMINOR_MASK,
+                (c & regs::CONTROLLER_VERSION_IMPL_ID_MASK) >> regs::CONTROLLER_VERSION_IMPL_ID_SHIFT,
+            );
+            Ok(())
+        }
     }
 }
 
@@ -562,31 +691,65 @@ fn caps_timeout(units: u32, default: Duration) -> Duration {
 /// `Reset`: pulse `DEV_CTL.reset` and wait for `DEV_STS.reset_in_progress` to rise and fall.
 fn step_reset<H: Hal>(hal: &H) -> Result<Caps, EnaError> {
     let step = InitStep::Reset;
-    let caps = Caps::decode(hal.mmio_read32(BAR_REGS, regs::CAPS_OFF));
+    let raw_caps = hal.mmio_read32(BAR_REGS, regs::CAPS_OFF);
+    let caps = Caps::decode(raw_caps);
+    let timeout = caps_timeout(caps.reset_timeout_100ms, DEFAULT_RESET_TIMEOUT);
+    let admin_timeout = caps_timeout(caps.admin_cmd_timeout_100ms, DEFAULT_ADMIN_TIMEOUT);
+    ena_log!(
+        hal,
+        "CAPS {raw_caps:#010x}: DMA width {} bits, reset timeout {} ms, admin timeout {} ms, \
+         contiguous queues {}; DEV_STS before reset {}",
+        caps.dma_addr_width,
+        timeout.as_millis(),
+        admin_timeout.as_millis(),
+        caps.contiguous_queue_required,
+        DevSts(hal.mmio_read32(BAR_REGS, regs::DEV_STS_OFF)),
+    );
     if caps.dma_addr_width < 32 {
         return Err(EnaError::Unsupported(
             "device DMA address width below 32 bits",
         ));
     }
-    let timeout = caps_timeout(caps.reset_timeout_100ms, DEFAULT_RESET_TIMEOUT);
-    let sts = || hal.mmio_read32(BAR_REGS, regs::DEV_STS_OFF);
+    let start = hal.now();
     hal.mmio_write32(
         BAR_REGS,
         regs::DEV_CTL_OFF,
         regs::DEV_CTL_DEV_RESET_MASK
             | (ResetReason::Normal as u32) << regs::DEV_CTL_RESET_REASON_SHIFT,
     );
-    if !poll_until(hal, timeout, || {
-        sts() & regs::DEV_STS_RESET_IN_PROGRESS_MASK != 0
+    if let Err(s) = poll_reg(hal, timeout, regs::DEV_STS_OFF, |s| {
+        s & regs::DEV_STS_RESET_IN_PROGRESS_MASK != 0
     }) {
+        ena_log!(
+            hal,
+            "reset: reset_in_progress never set after {} ms; DEV_STS {}, DEV_CTL {:#010x}",
+            ms_since(hal, start),
+            DevSts(s),
+            hal.mmio_read32(BAR_REGS, regs::DEV_CTL_OFF),
+        );
         return Err(EnaError::Timeout { step });
     }
+    let raised = ms_since(hal, start);
     hal.mmio_write32(BAR_REGS, regs::DEV_CTL_OFF, 0);
-    if !poll_until(hal, timeout, || {
-        let s = sts();
+    match poll_reg(hal, timeout, regs::DEV_STS_OFF, |s| {
         s != u32::MAX && s & regs::DEV_STS_RESET_IN_PROGRESS_MASK == 0
     }) {
-        return Err(EnaError::Timeout { step });
+        Ok(s) => ena_log!(
+            hal,
+            "reset: in progress after {raised} ms, done after {} ms; DEV_STS {}",
+            ms_since(hal, start),
+            DevSts(s),
+        ),
+        Err(s) => {
+            ena_log!(
+                hal,
+                "reset: reset_in_progress set after {raised} ms but not cleared after {} ms; \
+                 DEV_STS {}",
+                ms_since(hal, start),
+                DevSts(s),
+            );
+            return Err(EnaError::Timeout { step });
+        }
     }
     Ok(caps)
 }
@@ -604,6 +767,12 @@ pub(crate) fn alloc_dma<H: Hal>(
         .checked_add(b.len as u64)
         .is_none_or(|end| end >> width != 0)
     {
+        ena_log!(
+            hal,
+            "DMA buffer {:#x}+{:#x} is above the {width}-bit device address limit",
+            b.phys,
+            b.len,
+        );
         return Err(EnaError::Unsupported(
             "DMA memory above the device address width",
         ));
@@ -615,10 +784,16 @@ pub(crate) fn alloc_dma<H: Hal>(
 fn step_admin_queue<H: Hal>(hal: &H, caps: Caps) -> Result<AdminQueue, EnaError> {
     let step = InitStep::AdminQueue;
     let reset_timeout = caps_timeout(caps.reset_timeout_100ms, DEFAULT_RESET_TIMEOUT);
-    if !poll_until(hal, reset_timeout, || {
-        let s = hal.mmio_read32(BAR_REGS, regs::DEV_STS_OFF);
+    let start = hal.now();
+    if let Err(s) = poll_reg(hal, reset_timeout, regs::DEV_STS_OFF, |s| {
         s != u32::MAX && s & regs::DEV_STS_READY_MASK != 0
     }) {
+        ena_log!(
+            hal,
+            "admin queue: device not ready after {} ms; DEV_STS {}",
+            ms_since(hal, start),
+            DevSts(s),
+        );
         return Err(EnaError::Timeout { step });
     }
     let aq = alloc_dma(
@@ -660,6 +835,13 @@ fn step_admin_queue<H: Hal>(hal: &H, caps: Caps) -> Result<AdminQueue, EnaError>
     );
     hal.barrier_write();
     w(regs::AENQ_HEAD_DB_OFF, u32::from(AENQ_DEPTH));
+    ena_log!(
+        hal,
+        "admin queue: AQ {:#x} ACQ {:#x} AENQ {:#x}, depth {ADMIN_DEPTH} (AENQ {AENQ_DEPTH})",
+        aq.phys,
+        acq.phys,
+        aenq.phys,
+    );
     Ok(AdminQueue {
         aq,
         acq,
@@ -673,6 +855,46 @@ fn step_admin_queue<H: Hal>(hal: &H, caps: Caps) -> Result<AdminQueue, EnaError>
 
 fn supports(attr_features: u32, id: u8) -> bool {
     attr_features & (1u32 << id) != 0
+}
+
+fn log_device_attr<H: Hal>(hal: &H, attr: &DeviceAttr) {
+    ena_log!(
+        hal,
+        "device attributes: impl {:#x} version {:#x}, MAC {}, max MTU {}, phys addr width {}, \
+         virt addr width {}, supported features {:#010x}, capabilities {:#x}",
+        attr.impl_id,
+        attr.device_version,
+        Mac(attr.mac_addr),
+        attr.max_mtu,
+        attr.phys_addr_width,
+        attr.virt_addr_width,
+        attr.supported_features,
+        attr.capabilities,
+    );
+}
+
+fn log_mtu<H: Hal>(hal: &H, mtu: u32, configured: u16, attr: &DeviceAttr) {
+    ena_log!(
+        hal,
+        "MTU {mtu} (configured {configured}, device max {}){}",
+        attr.max_mtu,
+        if supports(attr.supported_features, feature::MTU) {
+            ""
+        } else {
+            ", MTU feature absent so not set"
+        },
+    );
+}
+
+fn log_limits<H: Hal>(hal: &H, limits: &QueueLimits, ext: bool) {
+    ena_log!(
+        hal,
+        "queue limits ({}): {} pair(s), tx depth {}, rx depth {}",
+        if ext { "MAX_QUEUES_EXT" } else { "MAX_QUEUES_NUM" },
+        limits.max_pairs,
+        limits.max_tx_depth,
+        limits.max_rx_depth,
+    );
 }
 
 /// `Features`: device attributes, queue limits, host attributes, MTU and AENQ groups.
@@ -689,8 +911,10 @@ fn step_features<H: Hal>(
         .get_feature(hal, feature::DEVICE_ATTRIBUTES, 0)
         .map_err(e)?;
     let feats = attr.supported_features;
+    log_device_attr(hal, &attr);
 
-    let limits = if supports(feats, feature::MAX_QUEUES_EXT) {
+    let ext = supports(feats, feature::MAX_QUEUES_EXT);
+    let limits = if ext {
         let q: QueueExtFeature = adm
             .get_feature(hal, feature::MAX_QUEUES_EXT, 1)
             .map_err(e)?;
@@ -715,6 +939,7 @@ fn step_features<H: Hal>(
             max_rx_depth: depth,
         }
     };
+    log_limits(hal, &limits, ext);
     if limits.max_pairs == 0 || limits.max_tx_depth == 0 || limits.max_rx_depth == 0 {
         return Err(EnaError::Unsupported("device offers no I/O queues"));
     }
@@ -722,6 +947,9 @@ fn step_features<H: Hal>(
     // Host attributes are informational. Only a timeout is fatal.
     let page = alloc_dma_unchecked(hal, HOST_INFO_PAGE);
     let mut info = HostInfo::zeroed();
+    // `os_type` must be one of `ena_admin_os_type` (1..=6); zero was rejected as an illegal
+    // parameter. DPDK is the closest match: a polled, interrupt-free driver.
+    info.os_type = admin::OS_TYPE_DPDK;
     info.os_dist_str[..5].copy_from_slice(b"quack");
     info.ena_spec_version = 2 << 8;
     info.bdf = pci.bdf();
@@ -735,7 +963,10 @@ fn step_features<H: Hal>(
         debug_area_size: 0,
     };
     match adm.set_feature(hal, feature::HOST_ATTR_CONFIG, &host_attr, None) {
-        Ok(()) | Err(CmdError::Status(_)) => {}
+        Ok(()) => {}
+        Err(CmdError::Status(s)) => {
+            ena_log!(hal, "host attributes rejected (status {s}); continuing");
+        }
         Err(CmdError::Timeout) => return Err(CmdError::Timeout.at(step)),
     }
 
@@ -762,7 +993,14 @@ fn step_features<H: Hal>(
         };
         adm.set_feature(hal, feature::AENQ_CONFIG, &set, None)
             .map_err(e)?;
+        ena_log!(
+            hal,
+            "AENQ groups: supported {:#x}, enabled {:#x}",
+            set.supported_groups,
+            set.enabled_groups,
+        );
     }
+    log_mtu(hal, mtu, cfg.mtu, &attr);
 
     Ok((
         DeviceAttributes {
@@ -859,19 +1097,52 @@ fn step_llq<H: Hal>(
 ) -> Result<Option<LlqSettings>, EnaError> {
     let step = InitStep::Llq;
     if !supports(attrs.supported_features, feature::LLQ) {
+        ena_log!(hal, "LLQ: feature not supported; using host-memory tx queues");
         return Ok(None);
     }
     let offer: LlqDesc = match adm.get_feature(hal, feature::LLQ, 0) {
         Ok(o) => o,
-        Err(CmdError::Status(_)) => return Ok(None),
+        Err(CmdError::Status(_)) => {
+            ena_log!(hal, "LLQ: GET_FEATURE rejected; using host-memory tx queues");
+            return Ok(None);
+        }
         Err(CmdError::Timeout) => return Err(CmdError::Timeout.at(step)),
     };
+    ena_log!(
+        hal,
+        "LLQ offer: {} queue(s), depth {} (wide {}), header loc {:#x}, entry size {:#x} \
+         (recommended {:#x}), descs before header {:#x}, stride {:#x}, modes {:#x}, version {}",
+        offer.max_llq_num,
+        offer.dev_llq_max_depth,
+        offer.dev_llq_max_wide_llq_depth,
+        offer.header_location_ctrl_supported,
+        offer.entry_size_ctrl_supported,
+        offer.entry_size_recommended,
+        offer.desc_num_before_header_supported,
+        offer.descriptors_stride_ctrl_supported,
+        offer.supported_modes,
+        offer.feature_version,
+    );
     let Some(choice) = choose_llq(&offer) else {
+        ena_log!(hal, "LLQ: no usable layout in the offer; using host-memory tx queues");
         return Ok(None);
     };
     match adm.set_feature(hal, feature::LLQ, &choice, None) {
-        Ok(()) => Ok(Some(llq_settings(&choice))),
-        Err(CmdError::Status(_)) => Ok(None),
+        Ok(()) => {
+            let s = llq_settings(&choice);
+            ena_log!(
+                hal,
+                "LLQ: entry {} B, {} desc(s) before header, {} descs per entry",
+                s.entry_size,
+                s.descs_before_header,
+                if s.multiple_descs_per_entry { "multiple" } else { "single" },
+            );
+            Ok(Some(s))
+        }
+        Err(CmdError::Status(_)) => {
+            ena_log!(hal, "LLQ: layout rejected; using host-memory tx queues");
+            Ok(None)
+        }
         Err(CmdError::Timeout) => Err(CmdError::Timeout.at(step)),
     }
 }
@@ -890,25 +1161,35 @@ fn create_cq<H: Hal>(
     adm: &mut AdminQueue,
     caps: &Caps,
     depth: u16,
+    entry_words: u8,
 ) -> Result<(CreateCqResp, DmaBuf), EnaError> {
     let step = InitStep::CreateQueues;
-    let entry_bytes = usize::from(CQ_ENTRY_WORDS) * 4;
+    let entry_bytes = usize::from(entry_words) * 4;
     let ring = alloc_dma(hal, caps, usize::from(depth) * entry_bytes, 4096)?;
+    // Like `ena_com_create_io_cq`, which DPDK also uses for polled queues: interrupt mode is
+    // always set, and a queue without a vector passes -1. Quack never unmasks the interrupt.
     let cmd = CreateCqCmd {
         aq_common_descriptor: AqCommonDesc {
             command_id: 0,
             opcode: opcode::CREATE_CQ,
             flags: 0,
         },
-        cq_caps_1: 0,
-        cq_caps_2: CQ_ENTRY_WORDS,
+        cq_caps_1: admin::CQ_CAPS_1_INTERRUPT_MODE_ENABLED,
+        cq_caps_2: entry_words & admin::CQ_CAPS_2_ENTRY_SIZE_WORDS_MASK,
         cq_depth: depth,
-        msix_vector: 0,
+        msix_vector: NO_MSIX_VECTOR,
         cq_ba: MemAddr::new(ring.phys),
     };
     let resp = adm
         .execute(hal, AqEntry::new(&cmd))
-        .map_err(|c| c.at(step))?
+        .map_err(|c| {
+            ena_log!(
+                hal,
+                "  (CREATE_CQ depth {depth} entry {entry_words} words ring {:#x})",
+                ring.phys
+            );
+            c.at(step)
+        })?
         .body::<CreateCqResp>();
     Ok((resp, ring))
 }
@@ -970,16 +1251,29 @@ fn make_ring<H: Hal>(
     depth: u16,
 ) -> Result<RingInfo, EnaError> {
     let step = InitStep::CreateQueues;
-    let (cq, cq_ring) = create_cq(hal, adm, caps, depth)?;
+    let cq_words = cq_entry_words(direction);
+    let (cq, cq_ring) = create_cq(hal, adm, caps, depth, cq_words)?;
     let mut placement = wanted;
     let (sq, sq_ring) = loop {
         match create_sq(hal, adm, caps, direction, placement, cq.cq_idx, depth) {
             Ok(r) => break r,
             // The device refused LLQ for this queue. Use host memory instead.
-            Err(CmdError::Status(_)) if placement == Placement::DeviceLlq => {
+            Err(CmdError::Status(s)) if placement == Placement::DeviceLlq => {
+                ena_log!(
+                    hal,
+                    "CREATE_SQ with LLQ rejected (status {s}) for CQ {}; retrying in host memory",
+                    cq.cq_idx,
+                );
                 placement = Placement::Host;
             }
-            Err(c) => return Err(c.at(step)),
+            Err(c) => {
+                ena_log!(
+                    hal,
+                    "  (CREATE_SQ direction {direction} {placement:?} depth {depth} on CQ {})",
+                    cq.cq_idx,
+                );
+                return Err(c.at(step));
+            }
         }
     };
     let llq = placement == Placement::DeviceLlq;
@@ -990,7 +1284,7 @@ fn make_ring<H: Hal>(
         placement,
         sq_ring,
         cq_ring,
-        cq_entry_bytes: usize::from(CQ_ENTRY_WORDS) * 4,
+        cq_entry_bytes: usize::from(cq_words) * 4,
         sq_doorbell: sq.sq_doorbell_offset as usize,
         cq_head_doorbell: cq.cq_head_db_register_offset as usize,
         cq_unmask: cq.cq_interrupt_unmask_register_offset as usize,
@@ -1019,6 +1313,12 @@ fn step_create_queues<H: Hal>(
         });
         let tx_depth = floor_pow2(want.min(tx_max));
         if tx_depth < 2 || rx_depth < 2 {
+            ena_log!(
+                hal,
+                "queue pair {i}: tx depth {tx_depth}, rx depth {rx_depth} (wanted {want}, \
+                 limits tx {tx_max} rx {})",
+                limits.max_rx_depth,
+            );
             return Err(EnaError::Unsupported("queue depth below 2 entries"));
         }
         let placement = if llq_here.is_some() {
@@ -1035,46 +1335,67 @@ fn step_create_queues<H: Hal>(
             Placement::Host,
             rx_depth,
         )?;
+        ena_log!(
+            hal,
+            "queue pair {i}: tx SQ {} CQ {} depth {} {:?} (SQ db {:#x}, CQ head db {:#x}), \
+             rx SQ {} CQ {} depth {} (SQ db {:#x}, CQ head db {:#x}, unmask {:#x})",
+            tx.sq_idx,
+            tx.cq_idx,
+            tx.depth,
+            tx.placement,
+            tx.sq_doorbell,
+            tx.cq_head_doorbell,
+            rx.sq_idx,
+            rx.cq_idx,
+            rx.depth,
+            rx.sq_doorbell,
+            rx.cq_head_doorbell,
+            rx.cq_unmask,
+        );
         out.push(QueuePairInfo { tx, rx });
     }
     Ok(out)
 }
 
 /// `Rss`: hash function and an indirection table that spreads flows over the rx queues.
+///
+/// Like Linux `ena_rss_init_default`, parts the device does not let the driver configure keep
+/// their device defaults: a feature whose bit is clear is not requested, and an
+/// `UNSUPPORTED_OPCODE` answer is not an error. Returns `None` when the indirection table
+/// cannot be set, so the device spreads flows its own way.
 fn step_rss<H: Hal>(
     hal: &H,
     adm: &mut AdminQueue,
     caps: &Caps,
+    feats: u32,
     queues: &[QueuePairInfo],
-) -> Result<RssInfo, EnaError> {
+) -> Result<Option<RssInfo>, EnaError> {
     let step = InitStep::Rss;
     let e = |c: CmdError| c.at(step);
+    let hash = configure_rss_hash(hal, adm, feats)?;
 
-    let func: RssHashFunction = adm
-        .get_feature(hal, feature::RSS_HASH_FUNCTION, 0)
-        .map_err(e)?;
-    let hash = pick(
-        func.supported_func as u16,
-        &[admin::HASH_TOEPLITZ as u16, admin::HASH_CRC32 as u16],
-    )
-    .map(u32::from)
-    .ok_or(EnaError::Unsupported("no supported RSS hash function"))?;
-    adm.set_feature(
-        hal,
-        feature::RSS_HASH_FUNCTION,
-        &RssHashFunction {
-            supported_func: func.supported_func,
-            selected_func: hash,
-            init_val: 0,
-        },
-        None,
-    )
-    .map_err(e)?;
-
-    let tbl: RssIndTable = adm
-        .get_feature(hal, feature::RSS_INDIRECTION_TABLE_CONFIG, 0)
-        .map_err(e)?;
+    if !supports(feats, feature::RSS_INDIRECTION_TABLE_CONFIG) {
+        ena_log!(hal, "RSS: indirection table not configurable; device default spreading");
+        return Ok(None);
+    }
+    let tbl: RssIndTable = match adm.get_feature(hal, feature::RSS_INDIRECTION_TABLE_CONFIG, 0) {
+        Ok(t) => t,
+        Err(CmdError::Status(admin::status::UNSUPPORTED_OPCODE)) => {
+            ena_log!(hal, "RSS: indirection table unsupported; device default spreading");
+            return Ok(None);
+        }
+        Err(c) => return Err(e(c)),
+    };
     let log2 = tbl.size.clamp(tbl.min_size, tbl.max_size);
+    ena_log!(
+        hal,
+        "RSS: hash function {}, indirection table 2^{log2} (device min 2^{} max 2^{} \
+         current 2^{})",
+        HashName(hash),
+        tbl.min_size,
+        tbl.max_size,
+        tbl.size,
+    );
     if log2 == 0 || log2 > 15 {
         return Err(EnaError::Unsupported("unusable RSS indirection table size"));
     }
@@ -1108,15 +1429,72 @@ fn step_rss<H: Hal>(
         Some((&buf, n * RssIndTableEntry::SIZE)),
     )
     .map_err(e)?;
-    Ok(RssInfo {
+    Ok(Some(RssInfo {
         hash_function: hash,
         table,
-    })
+    }))
+}
+
+/// Selects Toeplitz (or CRC32) when the device lets the driver choose; `None` means the device
+/// keeps its default hash.
+fn configure_rss_hash<H: Hal>(
+    hal: &H,
+    adm: &mut AdminQueue,
+    feats: u32,
+) -> Result<Option<u32>, EnaError> {
+    let e = |c: CmdError| c.at(InitStep::Rss);
+    if !supports(feats, feature::RSS_HASH_FUNCTION) {
+        ena_log!(hal, "RSS: hash function not configurable; device default hash");
+        return Ok(None);
+    }
+    let func: RssHashFunction = match adm.get_feature(hal, feature::RSS_HASH_FUNCTION, 0) {
+        Ok(f) => f,
+        Err(CmdError::Status(admin::status::UNSUPPORTED_OPCODE)) => {
+            ena_log!(hal, "RSS: hash function unsupported; device default hash");
+            return Ok(None);
+        }
+        Err(c) => return Err(e(c)),
+    };
+    let hash = pick(
+        func.supported_func as u16,
+        &[admin::HASH_TOEPLITZ as u16, admin::HASH_CRC32 as u16],
+    )
+    .map(u32::from)
+    .ok_or(EnaError::Unsupported("no supported RSS hash function"))
+    .inspect_err(|_| {
+        ena_log!(hal, "RSS: supported hash functions {:#x}", func.supported_func);
+    })?;
+    adm.set_feature(
+        hal,
+        feature::RSS_HASH_FUNCTION,
+        &RssHashFunction {
+            supported_func: func.supported_func,
+            selected_func: hash,
+            init_val: 0,
+        },
+        None,
+    )
+    .map_err(e)?;
+    Ok(Some(hash))
+}
+
+/// RSS hash function for log lines.
+struct HashName(Option<u32>);
+
+impl core::fmt::Display for HashName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            None => f.write_str("device default"),
+            Some(admin::HASH_TOEPLITZ) => f.write_str("Toeplitz"),
+            Some(admin::HASH_CRC32) => f.write_str("CRC32"),
+            Some(h) => write!(f, "{h:#x}"),
+        }
+    }
 }
 
 // Ring entry sizes must agree with the wire definitions.
-const _: () = assert!(TX_CDESC_SIZE <= CQ_ENTRY_WORDS as usize * 4);
-const _: () = assert!(RX_CDESC_BASE_SIZE <= CQ_ENTRY_WORDS as usize * 4);
+const _: () = assert!(TX_CDESC_SIZE == cq_entry_words(admin::SQ_DIRECTION_TX) as usize * 4);
+const _: () = assert!(RX_CDESC_BASE_SIZE == cq_entry_words(admin::SQ_DIRECTION_RX) as usize * 4);
 
 #[cfg(test)]
 mod tests {
@@ -1394,6 +1772,101 @@ mod tests {
                 "step {step:?}: {r:?}"
             );
         }
+    }
+
+    fn logged(hal: &MockHal, needle: &str) -> bool {
+        hal.log_lines().iter().any(|l| l.contains(needle))
+    }
+
+    #[test]
+    fn successful_probe_logs_versions_negotiation_and_summary() {
+        let hal = MockHal::new();
+        EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        let lines = hal.log_lines();
+        assert!(lines.iter().all(|l| l.starts_with("ena: ")), "{lines:#?}");
+        for needle in [
+            "probing ",
+            "device version 0.10, controller version 1.0.0 impl 0x42",
+            "CAPS ",
+            "reset: in progress after",
+            "admin queue: AQ ",
+            "device attributes: ",
+            "queue limits (",
+            "LLQ offer: ",
+            "queue pair 0: ",
+            "RSS: hash function",
+            "ready: MAC ",
+        ] {
+            assert!(lines.iter().any(|l| l.contains(needle)), "missing {needle:?} in {lines:#?}");
+        }
+    }
+
+    #[test]
+    fn host_queues_use_per_direction_cq_entries_and_host_attrs_are_accepted() {
+        // Matches the Graviton device: no LLQ, so tx SQs live in host memory and need 8-byte
+        // CQ entries; host info needs a valid `os_type`.
+        let hal = MockHal::new();
+        let dev = EnaDevice::probe(hal.clone(), pci(false)).expect("probe");
+        for q in dev.queue_infos() {
+            assert_eq!(q.tx.placement, Placement::Host);
+            assert_eq!(q.tx.cq_entry_bytes, TX_CDESC_SIZE);
+            assert_eq!(q.rx.cq_entry_bytes, RX_CDESC_BASE_SIZE);
+        }
+        assert!(hal.host_attr().is_some());
+        assert!(!logged(&hal, "host attributes rejected"), "{:#?}", hal.log_lines());
+    }
+
+    #[test]
+    fn rss_keeps_device_default_hash_when_not_configurable() {
+        // Graviton: `RSS_HASH_FUNCTION` is absent from the feature bitmap, but the
+        // indirection table is configurable.
+        let hal = MockHal::with_config(MockConfig {
+            rss_hash_configurable: false,
+            ..MockConfig::default()
+        });
+        let dev = EnaDevice::probe(hal.clone(), pci(false)).expect("probe");
+        let rss = dev.rss().expect("indirection table configured");
+        assert_eq!(rss.hash_function, None);
+        assert!(!rss.table.is_empty());
+        assert!(
+            !hal.admin_log().iter().any(|c| c.feature == Some(feature::RSS_HASH_FUNCTION)),
+            "an unsupported feature must not be requested"
+        );
+        assert!(logged(&hal, "device default hash"));
+    }
+
+    #[test]
+    fn every_step_timeout_logs_its_cause() {
+        let cases = [
+            (InitStep::Probe, "probe: no readless response for VERSION"),
+            (InitStep::Reset, "not cleared after"),
+            (InitStep::AdminQueue, "admin queue: device not ready"),
+            (InitStep::Features, "timed out after"),
+            (InitStep::Llq, "(GET_FEATURE LLQ"),
+            (InitStep::CreateQueues, "(CREATE_CQ depth"),
+            (InitStep::Rss, "(GET_FEATURE RSS_HASH_FUNCTION"),
+        ];
+        assert_eq!(cases.len(), InitStep::ALL.len());
+        for (step, needle) in cases {
+            let hal = MockHal::new();
+            hal.stop_at(Some(step));
+            let _ = EnaDevice::probe(hal.clone(), pci(true));
+            assert!(logged(&hal, needle), "step {step:?}: missing {needle:?} in {:#?}", hal.log_lines());
+        }
+    }
+
+    #[test]
+    fn admin_rejection_logs_opcode_feature_and_status() {
+        let hal = MockHal::new();
+        hal.inject_admin_error(
+            admin::opcode::GET_FEATURE,
+            Some(feature::DEVICE_ATTRIBUTES),
+            admin::status::ILLEGAL_PARAMETER,
+            1,
+        );
+        let _ = EnaDevice::probe(hal.clone(), pci(true));
+        assert!(logged(&hal, "admin GET_FEATURE (opcode 8) id 0 failed: status 5 (illegal parameter)"));
+        assert!(logged(&hal, "(GET_FEATURE DEVICE_ATTRIBUTES id 1 version 0)"));
     }
 
     #[test]

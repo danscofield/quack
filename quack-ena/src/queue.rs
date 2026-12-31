@@ -261,7 +261,50 @@ pub struct QueuePair<'a, H: Hal> {
     pub(crate) io: &'a mut QueueIo,
 }
 
+/// Snapshot of a receive queue for diagnostics, read without consuming anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RxQueueState {
+    /// Completions consumed, free-running.
+    pub cq_head: u32,
+    /// Descriptors posted, free-running.
+    pub tail: u16,
+    /// Ring depth in entries.
+    pub depth: u16,
+    /// BAR0 offset of the submission queue doorbell.
+    pub doorbell: usize,
+    /// CQ entries with any nonzero byte: zero means the device never wrote this ring.
+    pub cq_written: usize,
+    /// Whether the entry at `cq_head` carries the phase the driver waits for.
+    pub head_ready: bool,
+    /// Raw bytes of the entry at `cq_head`.
+    pub head_raw: [u8; RX_CDESC_BASE_SIZE],
+}
+
 impl<H: Hal> QueuePair<'_, H> {
+    /// Diagnostic snapshot of the receive queue. Reads the completion ring only.
+    #[must_use]
+    pub fn rx_state(&self) -> RxQueueState {
+        let q = &self.io.rx;
+        let slot = |i: u32| (i & (u32::from(q.depth) - 1)) as usize;
+        let cq_written = (0..u32::from(q.depth))
+            .filter(|&i| {
+                read_cq::<RX_CDESC_BASE_SIZE>(&q.cq_ring, q.cq_entry_bytes, slot(i))
+                    .iter()
+                    .any(|&b| b != 0)
+            })
+            .count();
+        let head_raw = read_cq::<RX_CDESC_BASE_SIZE>(&q.cq_ring, q.cq_entry_bytes, slot(q.cq_head));
+        RxQueueState {
+            cq_head: q.cq_head,
+            tail: q.tail,
+            depth: q.depth,
+            doorbell: q.doorbell,
+            cq_written,
+            head_ready: RxCdescBase::read_from(&head_raw).phase() == phase_of(q.cq_head, q.depth),
+            head_raw,
+        }
+    }
+
     /// Counters of this queue pair.
     #[must_use]
     pub fn counters(&self) -> EnaCounters {
@@ -578,6 +621,21 @@ mod tests {
         assert_eq!(q.poll_rx(2, &mut |_| count += 1), 2);
         assert_eq!(q.poll_rx(ENA_POLL_BUDGET, &mut |_| count += 1), 3);
         assert_eq!(count, 5);
+    }
+
+    #[test]
+    fn rx_state_shows_written_and_ready_entries_without_consuming() {
+        let (hal, mut d) = dev(false, 8);
+        let mut q = d.queue_pair(0);
+        let s = q.rx_state();
+        assert_eq!((s.cq_head, s.cq_written, s.head_ready), (0, 0, false));
+        assert_eq!(s.tail, 7);
+        assert!(hal.inject_rx_frame(0, b"abc", false));
+        let s = q.rx_state();
+        assert_eq!((s.cq_head, s.cq_written, s.head_ready), (0, 1, true));
+        assert_eq!(q.poll_rx(ENA_POLL_BUDGET, &mut |_| {}), 1);
+        let s = q.rx_state();
+        assert_eq!((s.cq_head, s.head_ready), (1, false));
     }
 
     #[test]
