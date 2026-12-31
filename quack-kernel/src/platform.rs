@@ -215,7 +215,8 @@ fn init_gic_distributor(gicd: u64) {
     let ctlr = gicd + gic::GICD_CTLR;
     w32(ctlr, gic::GICD_CTLR_ARE_NS);
     wait_rwp(ctlr);
-    w32(ctlr, gic::GICD_CTLR_ARE_NS | gic::GICD_CTLR_ENABLE_GRP1_NS);
+    // Same value as Linux (`gic_dist_init`): ARE_NS | EnableGrp1A | EnableGrp1.
+    w32(ctlr, gic::GICD_CTLR_ARE_NS | gic::GICD_CTLR_ENABLE_GRP1_NS | gic::GICD_CTLR_ENABLE_G1);
     wait_rwp(ctlr);
 }
 fn wait_rwp(ctlr: u64) {
@@ -354,15 +355,20 @@ fn end_of_interrupt(intid: u32) {
 extern "C" fn irq_entry() {
     loop {
         let id = acknowledge();
-        if id >= gic::SPURIOUS {
+        let ged = state().and_then(|s| s.acpi.ged);
+        let kind = gic::classify_intid(id, ged.map_or(u32::MAX, |g| g.gsiv));
+        if kind == gic::IntKind::Spurious {
             return;
         }
-        let ged = state().and_then(|s| s.acpi.ged);
-        if id == gic::TIMER_INTID {
+        if kind == gic::IntKind::Timer {
             // Mask the level-triggered timer output; the executor re-arms it.
             disarm_timer();
+            crate::irq::note_wake(crate::arch::current_core());
             poll_shutdown();
-        } else if ged.is_some_and(|g| g.gsiv == id) {
+        } else if kind == gic::IntKind::Lpi {
+            // Count and flag the wake before the interrupt is ended.
+            crate::irq::on_lpi(id);
+        } else if kind == gic::IntKind::Ged {
             if SHUTDOWN.request(now_micros()) {
                 crate::kprintln!("power button: draining, grace {} s", crate::shutdown::GRACE_MICROS / 1_000_000);
             }

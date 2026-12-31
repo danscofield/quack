@@ -28,6 +28,9 @@ pub mod console;
 pub mod executor;
 pub mod fault;
 pub mod gic;
+pub mod its;
+pub mod iort;
+pub mod irqmode;
 #[cfg(feature = "fault-inject")]
 pub mod inject;
 pub mod memmap;
@@ -43,6 +46,8 @@ pub mod timer;
 
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
 mod arch;
+#[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
+pub mod irq;
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
 pub mod mm;
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]

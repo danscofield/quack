@@ -4,6 +4,9 @@
 pub const GICD_CTLR: u64 = 0x0000;
 /// `GICD_CTLR.EnableGrp1NS`.
 pub const GICD_CTLR_ENABLE_GRP1_NS: u32 = 1 << 1;
+/// `GICD_CTLR` bit 0: `EnableGrp1` in the Non-secure view, `EnableGrp0` when `DS` is 1. Linux
+/// always sets it together with bit 1.
+pub const GICD_CTLR_ENABLE_G1: u32 = 1;
 /// `GICD_CTLR.ARE_NS`.
 pub const GICD_CTLR_ARE_NS: u32 = 1 << 4;
 /// `GICD_CTLR.RWP`.
@@ -33,6 +36,71 @@ pub const SPI_BASE: u32 = 32;
 pub const TIMER_INTID: u32 = 30;
 /// Interrupt ids at or above this are spurious.
 pub const SPURIOUS: u32 = 1020;
+/// First LPI interrupt id.
+pub const LPI_BASE: u32 = 8192;
+/// Redistributor `GICR_CTLR` offset.
+pub const GICR_CTLR: u64 = 0x00;
+/// `GICR_CTLR.EnableLPIs`.
+pub const GICR_CTLR_ENABLE_LPIS: u32 = 1 << 0;
+/// `GICR_CTLR.RWP`.
+pub const GICR_CTLR_RWP: u32 = 1 << 3;
+/// Redistributor `GICR_PROPBASER` offset.
+pub const GICR_PROPBASER: u64 = 0x70;
+/// Redistributor `GICR_PENDBASER` offset.
+pub const GICR_PENDBASER: u64 = 0x78;
+/// Distributor `GICD_TYPER` offset.
+pub const GICD_TYPER: u64 = 0x04;
+/// `GICD_TYPER.LPIS` (bit 17): the GIC supports LPIs.
+pub const GICD_TYPER_LPIS: u32 = 1 << 17;
+/// `GICD_TYPER.IDbits` shift (bits 23:19).
+pub const GICD_TYPER_ID_BITS_SHIFT: u32 = 19;
+/// `GICD_TYPER.IDbits` mask, applied after the shift.
+pub const GICD_TYPER_ID_BITS_MASK: u32 = 0x1F;
+/// `GICR_TYPER.PLPIs` (bit 0): the redistributor supports physical LPIs.
+pub const GICR_TYPER_PLPIS: u64 = 1 << 0;
+/// `GICR_TYPER.Processor_Number` shift (bits 23:8).
+pub const GICR_TYPER_PROC_NUM_SHIFT: u32 = 8;
+/// `GICR_TYPER.Processor_Number` mask, applied after the shift.
+pub const GICR_TYPER_PROC_NUM_MASK: u64 = 0xFFFF;
+/// Interrupt id width in bits reported by `GICD_TYPER` (`IDbits` + 1).
+#[must_use]
+pub const fn gicd_id_bits(typer: u32) -> u32 {
+    ((typer >> GICD_TYPER_ID_BITS_SHIFT) & GICD_TYPER_ID_BITS_MASK) + 1
+}
+/// Processor number of a redistributor from its `GICR_TYPER`.
+#[must_use]
+pub const fn gicr_processor_number(typer: u64) -> u16 {
+    ((typer >> GICR_TYPER_PROC_NUM_SHIFT) & GICR_TYPER_PROC_NUM_MASK) as u16
+}
+/// Class of an acknowledged interrupt id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntKind {
+    /// Ids 1020 to 1023: no interrupt pending.
+    Spurious,
+    /// The EL1 physical timer.
+    Timer,
+    /// The GED SPI.
+    Ged,
+    /// A message-based LPI (8192 and up).
+    Lpi,
+    /// Anything else.
+    Other,
+}
+/// Classifies an interrupt id read from `ICC_IAR1_EL1`.
+#[must_use]
+pub const fn classify_intid(id: u32, ged_gsiv: u32) -> IntKind {
+    if id >= SPURIOUS && id <= 1023 {
+        IntKind::Spurious
+    } else if id == TIMER_INTID {
+        IntKind::Timer
+    } else if id == ged_gsiv {
+        IntKind::Ged
+    } else if id >= LPI_BASE {
+        IntKind::Lpi
+    } else {
+        IntKind::Other
+    }
+}
 /// `GICD_IGROUPR<n>` offset for `intid`.
 #[must_use]
 pub const fn igroupr(intid: u32) -> u64 {
@@ -105,6 +173,18 @@ mod tests {
         assert_eq!(icfgr(33), 0xC08);
         assert_eq!(icfgr_edge_bit(33), 1 << 3);
         assert_eq!(irouter(32), 0x6100);
+    }
+    #[test]
+    fn classifies_intids() {
+        assert_eq!(classify_intid(1019, 40), IntKind::Other);
+        assert_eq!(classify_intid(1020, 40), IntKind::Spurious);
+        assert_eq!(classify_intid(1023, 40), IntKind::Spurious);
+        assert_eq!(classify_intid(30, 40), IntKind::Timer);
+        assert_eq!(classify_intid(40, 40), IntKind::Ged);
+        assert_eq!(classify_intid(8191, 40), IntKind::Other);
+        assert_eq!(classify_intid(8192, 40), IntKind::Lpi);
+        assert_eq!(gicd_id_bits(0x0F << GICD_TYPER_ID_BITS_SHIFT), 16);
+        assert_eq!(gicr_processor_number(0x0003_0000_0000 | (5 << 8)), 5);
     }
     #[test]
     fn affinity_packing() {

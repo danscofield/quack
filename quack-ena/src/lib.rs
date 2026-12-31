@@ -22,8 +22,8 @@ compile_error!("ENA wire structures are little-endian; big-endian targets are un
 extern crate alloc;
 
 pub mod admin;
-mod diag;
 pub mod device;
+mod diag;
 pub mod hal;
 pub mod io;
 pub mod msix;
@@ -38,12 +38,13 @@ pub mod mock;
 #[cfg(test)]
 mod prop_rx;
 
+pub use device::MsiTarget;
 pub use device::{
     DeviceAttributes, EnaConfig, EnaDevice, LlqSettings, PciFunction, Placement, QueueLimits,
     QueuePairInfo, RingInfo, RssInfo,
 };
 pub use hal::{DmaBuf, Hal, Instant};
-pub use msix::MsixInfo;
+pub use msix::{MsixInfo, RouteError, RouteInfo};
 pub use queue::{ENA_POLL_BUDGET, EnaCounters, QueuePair, RxQueueState, TxFull};
 
 /// Initialization failure reported to the `Kernel_Runtime`.

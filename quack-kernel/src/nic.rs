@@ -82,6 +82,12 @@ impl<H: Hal> NetDevice for EnaNic<H> {
         qp.poll_tx_completions(ENA_POLL_BUDGET);
         qp.poll_rx(budget, sink)
     }
+    fn irq_capable(&self) -> bool {
+        self.dev.queue_interrupts_routed(self.queue)
+    }
+    fn arm_irq(&mut self) {
+        self.dev.queue_pair(self.queue).arm_interrupt();
+    }
 }
 
 /// An ENA device whose queue pairs are shared between cores, one pair per core.
@@ -180,6 +186,15 @@ impl<H: Hal> NetDevice for EnaQueueNic<H> {
             qp.poll_rx(budget, sink)
         })
     }
+    fn irq_capable(&self) -> bool {
+        // SAFETY: `routed` is written only during bring-up, before queue pairs are handed out.
+        unsafe { (*self.shared.dev.get()).queue_interrupts_routed(self.queue) }
+    }
+    fn arm_irq(&mut self) {
+        // A method path cannot be used here: it fails higher-ranked lifetime inference.
+        #[allow(clippy::redundant_closure_for_method_calls)]
+        self.with_queue(|qp| qp.arm_interrupt());
+    }
 }
 /// Bare-metal `Hal`, BAR mapping, and device bring-up.
 #[cfg(all(target_arch = "aarch64", target_os = "linux", not(test)))]
@@ -189,6 +204,8 @@ pub mod target {
     use super::{EnaNic, find_ena, pci_function};
     use crate::console::CONSOLE;
     use crate::fault::halt;
+    use crate::irq;
+    use crate::irqmode::Policy;
     use crate::mm::{HEAP, map_device, map_write_combine};
     use crate::pci::PciDevice;
     use crate::platform;
@@ -196,7 +213,7 @@ pub mod target {
     use core::arch::asm;
     use core::fmt;
     use core::time::Duration;
-    use quack_ena::{DmaBuf, EnaConfig, EnaDevice, Hal, Instant, regs};
+    use quack_ena::{DmaBuf, EnaConfig, EnaDevice, Hal, Instant, MsiTarget, regs};
     use quack_mem::DmaAllocator;
 
     /// Identity mapped MMIO window of one BAR.
@@ -417,12 +434,17 @@ pub mod target {
     /// Call after `platform::init` and `mm::init`.
     #[must_use]
     pub fn init_nic() -> EnaNic<TargetHal> {
-        EnaNic::new(init_device(EnaConfig::default().queue_pairs), 0)
+        EnaNic::new(init_device(EnaConfig::default().queue_pairs, "auto"), 0)
     }
     /// Like [`init_nic`], but requests `queue_pairs` queue pairs (clamped by the device) and
     /// returns the whole device so each core can take one (see [`super::SharedEna`]).
+    ///
+    /// `interrupts` is the `[net] interrupts` setting (`"auto"` or `"off"`). After the probe the
+    /// ITS stages run (`irq::prepare`) and, when they pass, the MSI-X vectors are routed to
+    /// `GITS_TRANSLATER`. Any failure leaves the device masked and the recorded reason selects
+    /// polling (`irq::finish` prints it).
     #[must_use]
-    pub fn init_device(queue_pairs: usize) -> EnaDevice<TargetHal> {
+    pub fn init_device(queue_pairs: usize, interrupts: &str) -> EnaDevice<TargetHal> {
         let Some(d) = find_ena(platform::pci_devices()) else {
             fatal(format_args!(
                 "no ENA network device found (PCI vendor {:#06x}); {} PCI function(s) scanned",
@@ -450,13 +472,34 @@ pub mod target {
         if hal.bars[usize::from(regs::BAR_REGS)].len == 0 {
             fatal(format_args!("ENA function {:02x}:{:02x}.{} has no register BAR", d.bus, d.dev, d.func));
         }
-        match EnaDevice::probe_with(hal, pci_function(&d), EnaConfig { queue_pairs, ..EnaConfig::default() }) {
+        // Like Linux, set up the ITS and the device's interrupt translation before the device
+        // creates its queues, so the MSI-X entries hold the real target at `CREATE_CQ`. The
+        // vector count is checked against `queue_pairs + 1` here and again when routing.
+        let policy = if interrupts == "off" { Policy::Off } else { Policy::Auto };
+        let vectors_hint = u16::try_from(queue_pairs + 1).unwrap_or(u16::MAX);
+        let prepared = irq::prepare(&d, queue_pairs, vectors_hint, true, policy);
+        let cfg = EnaConfig { queue_pairs, msi_address: prepared.translater_pa, ..EnaConfig::default() };
+        let mut dev = match EnaDevice::probe_with(hal, pci_function(&d), cfg) {
             Ok(dev) => dev,
             Err(e) => {
                 dump_registers(&hal, &d);
                 fatal(format_args!("{e}"))
             }
-        }
+        };
+        let route_ok = match prepared.translater_pa {
+            Some(translater_pa) => match dev.route_interrupts(MsiTarget::Its { translater_pa }) {
+                Ok(_) => true,
+                Err(e) => {
+                    // route_interrupts leaves every entry masked on error.
+                    crate::kprintln!("irq: ena route failed: {e:?}");
+                    false
+                }
+            },
+            // A failed or skipped stage keeps its own reason; the device stays masked.
+            None => true,
+        };
+        irq::finish(route_ok);
+        dev
     }
 }
 

@@ -3,7 +3,10 @@ use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
 use quack_ena::DmaBuf;
 use quack_kernel::console::CONSOLE;
+use crate::generated::config;
 use quack_kernel::fault::halt;
+use quack_kernel::irq;
+use quack_kernel::irqmode::Policy;
 use quack_kernel::mm::{HEAP, map_device};
 use quack_kernel::pci::{Bar, PciDevice};
 use quack_kernel::platform;
@@ -94,6 +97,10 @@ pub fn init() -> VirtioNet<VirtioHal> {
             fatal(format_args!("cannot map virtio BAR{i} {:#x}+{:#x}: {e:?}", b.base, b.size));
         }
     }
+    // virtio-net has no interrupt support here: record the mode, route nothing.
+    let policy = if config::NET_INTERRUPTS == "off" { Policy::Off } else { Policy::Auto };
+    let _ = irq::prepare(&d, 0, 0, false, policy);
+    irq::finish(true);
     match VirtioNet::new(VirtioHal { bus: d.bus, dev: d.dev, func: d.func, bars: d.bars }) {
         Ok(n) => n,
         Err(e) => fatal(format_args!("virtio-net initialization failed: {e:?}")),

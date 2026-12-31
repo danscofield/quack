@@ -27,6 +27,10 @@ qemu = ["dep:quack-virtio-net", "quack-virtio-net/qemu"]
 fault-inject = ["quack-kernel/fault-inject"]
 # Debug-only: ENA bring-up probe matrix (see `quack_ena` feature `ena-probe`).
 ena-probe = ["quack-kernel/ena-probe"]
+# Debug-only: see `quack_kernel` feature `irq-selftest-advisory`.
+irq-selftest-advisory = ["quack-kernel/irq-selftest-advisory"]
+# Debug-only: see `quack_kernel` feature `irq-selftest-skip`.
+irq-selftest-skip = ["quack-kernel/irq-selftest-skip"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false }

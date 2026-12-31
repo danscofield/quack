@@ -2,12 +2,18 @@
 //! core start, and panic policy. Bare-metal target only.
 //!
 //! Each core builds its own runtime. When a runtime runs out of work, tokio
-//! calls the `on_thread_park` hook ([`park_once`]), which polls the network,
-//! arms the architectural timer, and executes `wfi`. The hook then wakes the
-//! core's tick task ([`Tick`]), so tokio's own park (a condvar wait, which would
-//! block inside a `futex` syscall with interrupts masked) returns immediately and
-//! only advances its timer wheel and polls tasks. An idle core therefore wakes at most every
-//! [`MAX_INTERVAL_US`] and sooner when the network stack asks.
+//! calls the `on_thread_park` hook ([`park_once`]). The hook clears the core's
+//! wake flag and runs one turn of the idle governor ([`idle_turn`]): it polls the
+//! network, spins briefly after recent activity, and otherwise decides to sleep.
+//! Before sleeping it arms the architectural timer for the governor's deadline.
+//! In interrupt mode the deadline is capped at 10 ms (1 ms with open connections)
+//! and an ENA LPI ends the sleep sooner; in poll mode it follows the adaptive
+//! back-off up to [`MAX_INTERVAL_US`]. The sleep itself ([`sleep_until_event`])
+//! masks IRQs, tests the wake flag, executes `wfi`, and unmasks IRQs, so an
+//! interrupt that lands between the poll and `wfi` is never lost. The hook then
+//! wakes the core's tick task ([`Tick`]), so tokio's own park (a condvar wait,
+//! which would block inside a `futex` syscall with interrupts masked) returns
+//! immediately and only advances its timer wheel and polls tasks.
 //!
 //! Panic policy: the hook installed by [`install_panic_hook`] prints the
 //! message and location. A panic inside a kernel section (network poll, park
@@ -15,8 +21,9 @@
 //! boundary, which ends only that task.
 use crate::arch::current_core;
 use crate::console::CONSOLE;
-use crate::executor::{IDLE, KERNEL, MAX_INTERVAL_US, secondary_targets, wake_deadline_us};
+use crate::executor::{CoreIdle, IDLE, IdleEnv, IdleOutcome, KERNEL, MAX_INTERVAL_US, idle_turn, secondary_targets};
 use crate::fault::halt;
+use crate::irq;
 use crate::percpu::PERCPU;
 use crate::platform;
 use crate::psci;
@@ -26,7 +33,7 @@ use core::arch::asm;
 use core::future::Future;
 use core::pin::Pin;
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Network progress source, polled on every idle turn.
@@ -37,6 +44,14 @@ pub trait NetPoller: Sync {
     /// Microsecond time (see [`platform::now_micros`]) of the stack's next
     /// timer, if any.
     fn next_deadline_us(&self, core: usize) -> Option<u64>;
+    /// Number of open transport connections served by `core`. Selects the
+    /// interrupt-mode sleep cap. Defaults to none.
+    fn open_connections(&self, _core: usize) -> usize {
+        0
+    }
+    /// Unmasks the completion interrupt of `core`'s queue pair. Defaults to a
+    /// no-op for devices without interrupts.
+    fn arm_interrupt(&self, _core: usize) {}
 }
 
 /// A [`NetPoller`] for images without a network device.
@@ -131,22 +146,75 @@ impl Future for Tick {
     }
 }
 
+/// Platform services of one core for the idle governor.
+struct KernelEnv {
+    core: usize,
+    net: &'static dyn NetPoller,
+    idle: &'static CoreIdle,
+    /// Set once the first poll of this turn has been scored by the lost-interrupt watchdog.
+    scored: bool,
+}
+
+impl IdleEnv for KernelEnv {
+    fn now_us(&self) -> u64 {
+        platform::now_micros()
+    }
+    fn poll(&mut self) -> bool {
+        let found = self.net.poll(self.core);
+        if !self.scored {
+            self.scored = true;
+            // Must run before `idle_turn` records this turn's sleep. A timer wake-up that finds
+            // work while armed means a lost LPI; enough of them demote the core to poll mode.
+            if SLEPT[self.core].swap(false, Ordering::Relaxed) && self.idle.note_timer_wake(found) {
+                irq::log_demotion(self.core, self.idle.mode());
+            }
+        }
+        found
+    }
+    fn net_deadline_us(&self) -> Option<u64> {
+        self.net.next_deadline_us(self.core)
+    }
+    fn open_connections(&self) -> usize {
+        self.net.open_connections(self.core)
+    }
+    fn arm_interrupt(&mut self) {
+        self.net.arm_interrupt(self.core);
+    }
+}
+/// Set when the core slept in its last turn, so the next turn can score the wake-up.
+static SLEPT: [AtomicBool; crate::percpu::MAX_CORES] = [const { AtomicBool::new(false) }; crate::percpu::MAX_CORES];
+/// Waits for an interrupt without losing one that arrived since the last poll.
+///
+/// `wfi` returns when an interrupt becomes pending even with `PSTATE.I` set, so an LPI or
+/// the timer firing after the flag test still ends the wait. The pending handler runs when
+/// IRQs are unmasked again.
+fn sleep_until_event(core: usize) {
+    // SAFETY: masks IRQs on this core only; they are unmasked again before returning.
+    unsafe { asm!("msr daifset, #2", options(nomem, nostack)) };
+    if !irq::take_wake(core) {
+        // SAFETY: `wfi` waits for an interrupt (the timer or an LPI) and has no other effect.
+        unsafe { asm!("wfi", options(nomem, nostack)) };
+    }
+    // SAFETY: restores the unmasked state of the interrupt handlers.
+    unsafe { asm!("msr daifclr, #2", options(nomem, nostack)) };
+}
+
 /// One idle turn, called by tokio when the core has no runnable task.
 fn park_once(core: usize, hooks: &Hooks) {
     {
         let _k = KernelSection::enter(core);
         platform::poll_shutdown();
+        // Clear before the poll so an LPI that lands during the poll is not lost.
+        irq::clear_wake(core);
         let idle = &IDLE[core.min(IDLE.len() - 1)];
-        if hooks.net.poll(core) {
-            idle.on_activity();
-        } else {
+        let mut env = KernelEnv { core, net: hooks.net, idle, scored: false };
+        let outcome = idle_turn(idle, &mut env);
+        if let IdleOutcome::Sleep { until_us } = outcome {
             let now = platform::now_micros();
-            let at = wake_deadline_us(now, idle.interval_us(), hooks.net.next_deadline_us(core));
-            idle.on_idle();
-            // `arm_timer` overwrites any earlier deadline, so this runs on every idle turn.
-            platform::arm_timer(platform::now_ticks().saturating_add(micros_to_ticks(at.saturating_sub(now), platform::timer_freq())));
-            // SAFETY: `wfi` waits for an interrupt; the timer or a device wakes it.
-            unsafe { asm!("wfi", options(nomem, nostack)) };
+            // `arm_timer` overwrites any earlier deadline, so this runs on every sleep.
+            platform::arm_timer(platform::now_ticks().saturating_add(micros_to_ticks(until_us.saturating_sub(now), platform::timer_freq())));
+            SLEPT[core].store(true, Ordering::Relaxed);
+            sleep_until_event(core);
         }
     }
     // Let tokio's own park return at once; it then runs due timers and tasks.

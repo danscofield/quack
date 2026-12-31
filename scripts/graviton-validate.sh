@@ -39,6 +39,14 @@
 #                     appended. Default 'curl -sS --http3-only -k -o /dev/null -w %{http_code}'
 #   AWS_REGION / AWS_PROFILE  Passed through to the aws CLI as usual.
 #   KEEP_INSTANCE     Set to 1 to leave the instance running.
+#   EXPECT_IRQ_MODE   interrupt|poll|any. Default any (no check). Checks the console line
+#                     `irq: mode <mode> ...` (ena-interrupts Req 16.1, 16.2) and the first
+#                     per-core attach line `irq: core N <mode> ...` of every core. With
+#                     `interrupt`, the mode line must say interrupt, and every queue that
+#                     received frames must report a nonzero wake count in its heartbeat
+#                     line (suffix `; irq <mode> wakes W spurious S rearms R/RACE spin H/M
+#                     sleeps Z wd D`; W is the interrupt count) (Req 16.4). With `poll`,
+#                     the mode line must say poll.
 #   TCP_CHECKS        Default 1. Set to 0 to skip the TCP checks. When 1, the client sends
 #                     one HTTP/2 and one HTTP/1.1 request over TLS/TCP and checks the
 #                     protocol version, the status (EXPECTED_STATUS), and the Alt-Svc
@@ -80,6 +88,7 @@ DEFAULT_CLIENT_CMD='curl -sS --http3-only -k -o /dev/null -w %{http_code}'
 QUEUE_STAT_REGEX="${QUEUE_STAT_REGEX:-$DEFAULT_QUEUE_STAT_REGEX}"
 CLIENT_CMD="${CLIENT_CMD:-$DEFAULT_CLIENT_CMD}"
 KEEP_INSTANCE="${KEEP_INSTANCE:-0}"
+EXPECT_IRQ_MODE="${EXPECT_IRQ_MODE:-any}"
 TCP_CHECKS="${TCP_CHECKS:-1}"
 TCP_PORT="${TCP_PORT:-$QUACK_PORT}"
 ALT_SVC_REGEX="${ALT_SVC_REGEX:-h3=\":${QUACK_PORT}\"; ?ma=[0-9]+}"
@@ -105,6 +114,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+case "$EXPECT_IRQ_MODE" in
+  interrupt | poll | any) ;;
+  *) usage_error "EXPECT_IRQ_MODE must be interrupt, poll or any (got '$EXPECT_IRQ_MODE')" ;;
+esac
 for var in AMI_ID SUBNET_ID SECURITY_GROUP CLIENT_HOST; do
   [[ -n "${!var:-}" ]] || usage_error "missing required variable $var"
 done
@@ -231,6 +244,59 @@ else
   fail "$active queues received frames, expected at least $MIN_ACTIVE_QUEUES (Req 5.8)"
 fi
 
+# --- 5. Interrupt mode (ena-interrupts Req 16.1, 16.2, 16.4) --------------------
+if [[ "$EXPECT_IRQ_MODE" != "any" ]]; then
+  LOWER="$(tr '[:upper:]' '[:lower:]' <<<"$CONSOLE")"
+  # The kernel logs "irq: mode interrupt" or "irq: mode poll (<reason>)".
+  mode_line="$(grep -E 'irq: mode ' <<<"$LOWER" | head -n 1 || true)"
+  mode="$(sed -nE 's/.*irq: mode ([a-z]+).*/\1/p' <<<"$mode_line")"
+  if [[ -z "$mode" ]]; then
+    fail "no 'irq: mode' line on console (Req 16.1)"
+  elif [[ "$mode" != "$EXPECT_IRQ_MODE" ]]; then
+    fail "irq mode is '$mode', expected '$EXPECT_IRQ_MODE': $mode_line (Req 16.1)"
+  else
+    pass "irq mode is $mode (Req 16.1)"
+  fi
+  # The global mode line is printed before the per-core attach, which can still put a core
+  # in poll mode (for example "irq: core 2 poll (self-test failed)"). Check the first attach
+  # line of every core; later lines for the same core are run-time demotions.
+  core_modes="$(grep -oE 'irq: core [0-9]+ (interrupt|poll)( \([^)]*\))?' <<<"$LOWER" \
+    | awk '{ c = $3; if (!(c in seen)) { seen[c] = 1; m = $4; r = $0; sub(/^irq: core [0-9]+ [a-z]+ ?/, "", r); print c, m, r } }' || true)"
+  if [[ -z "$core_modes" ]]; then
+    fail "no per-core 'irq: core N interrupt|poll' lines on console (Req 12.2)"
+  else
+    wrong="$(awk -v want="$EXPECT_IRQ_MODE" '$2 != want { printf "core%s(%s %s) ", $1, $2, substr($0, index($0, $3)) }' <<<"$core_modes")"
+    ncores="$(wc -l <<<"$core_modes" | tr -d ' ')"
+    if [[ -n "$wrong" ]]; then
+      fail "cores not in $EXPECT_IRQ_MODE mode after attach: ${wrong% } (Req 1.10, 12.2)"
+    else
+      pass "all $ncores core(s) attached in $EXPECT_IRQ_MODE mode (Req 1.10, 12.2)"
+    fi
+  fi
+  if [[ "$EXPECT_IRQ_MODE" == "interrupt" ]]; then
+    # Per heartbeat line: "<queue> <rx> <wakes or ->". Counters only grow, so keep the
+    # largest value seen per queue.
+    stats="$(sed -nE \
+      -e "s/.*$QUEUE_STAT_REGEX.*; irq [a-z]+ wakes ([0-9]+).*/\1 \2 \3/p;t" \
+      -e "s/.*$QUEUE_STAT_REGEX.*/\1 \2 -/p" <<<"$LOWER" \
+      | awk '{
+          if ($2 + 0 > rx[$1] + 0) rx[$1] = $2
+          if ($3 != "-") { seen[$1] = 1; if ($3 + 0 > w[$1] + 0) w[$1] = $3 }
+          q[$1] = 1
+        }
+        END { for (k in q) if (rx[k] + 0 > 0) print k, rx[k], (k in seen ? w[k] + 0 : "none") }')"
+    if [[ -z "$stats" ]]; then
+      fail "no queue with received frames in the heartbeat lines (Req 16.4)"
+    else
+      bad="$(awk '$3 == "none" || $3 == 0 { printf "q%s(rx %s, wakes %s) ", $1, $2, $3 }' <<<"$stats")"
+      if [[ -z "$bad" ]]; then
+        pass "every queue with received frames has a nonzero interrupt count (Req 16.4)"
+      else
+        fail "queues with frames but no interrupts: $bad(Req 16.4)"
+      fi
+    fi
+  fi
+fi
 # --- Result ----------------------------------------------------------------------
 if ((FAILURES > 0)); then
   log "$FAILURES check(s) failed; last console output follows"

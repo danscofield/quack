@@ -30,9 +30,11 @@ use core::sync::atomic::{Ordering, fence};
 use crate::EnaError;
 use crate::device::{LlqSettings, Placement, QueuePairInfo};
 use crate::hal::{DmaBuf, Hal};
+#[cfg(feature = "ena-probe")]
+use crate::io::intr_control_linux_initial;
 use crate::io::{
     RX_CDESC_BASE_SIZE, RX_CDESC_L3_CSUM_ERR, RX_CDESC_L4_CSUM_ERR, RX_DESC_SIZE, RxCdescBase,
-    RxDesc, TX_CDESC_PHASE, TX_CDESC_SIZE, TX_DESC_SIZE, TxCdesc, TxDesc, TxMetaDesc,
+    RxDesc, TX_CDESC_PHASE, TX_CDESC_SIZE, TX_DESC_SIZE, TxCdesc, TxDesc, TxMetaDesc, intr_control,
 };
 use crate::regs::{BAR_LLQ, BAR_REGS, Caps};
 use crate::wire::Wire;
@@ -205,9 +207,30 @@ pub(crate) struct QueueIo {
     tx: TxQueue,
     rx: RxQueue,
     counters: EnaCounters,
+    /// BAR0 offset of the TX CQ interrupt unmask register.
+    cq_unmask: usize,
+    /// Set once the I/O vectors are routed to a real message target.
+    routed: bool,
+    /// `ena-probe` only: `intr_delay_resolution` when the Linux initial intervals are written on
+    /// arming. `None` is the normal `intr_control(0, 0, true, true)`.
+    #[cfg(feature = "ena-probe")]
+    linux_moderation: Option<u16>,
 }
 
 impl QueueIo {
+    /// Record whether this pair's vector delivers messages. Set by interrupt routing.
+    #[allow(dead_code)]
+    pub(crate) fn routed(&self) -> bool {
+        self.routed
+    }
+    pub(crate) fn set_routed(&mut self, routed: bool) {
+        self.routed = routed;
+    }
+    #[cfg(feature = "ena-probe")]
+    pub(crate) fn set_linux_moderation(&mut self, resolution: Option<u16>) {
+        self.linux_moderation = resolution;
+    }
+
     pub(crate) fn counters(&self) -> EnaCounters {
         self.counters
     }
@@ -284,6 +307,10 @@ impl QueueIo {
             tx,
             rx,
             counters: EnaCounters::default(),
+            cq_unmask: t.cq_unmask,
+            routed: false,
+            #[cfg(feature = "ena-probe")]
+            linux_moderation: None,
         })
     }
 }
@@ -311,6 +338,35 @@ pub struct QueuePair<'a, H: Hal> {
     pub(crate) io: &'a mut QueueIo,
 }
 
+impl<H: Hal> QueuePair<'_, H> {
+    /// Whether the pair's MSI-X vector is routed to a message target.
+    #[must_use]
+    pub fn interrupts_routed(&self) -> bool {
+        self.io.routed
+    }
+    #[cfg(feature = "ena-probe")]
+    fn unmask_value(&self) -> u32 {
+        self.io.linux_moderation.map_or_else(
+            || intr_control(0, 0, true, true),
+            intr_control_linux_initial,
+        )
+    }
+    #[cfg(not(feature = "ena-probe"))]
+    #[allow(clippy::unused_self)]
+    fn unmask_value(&self) -> u32 {
+        intr_control(0, 0, true, true)
+    }
+    /// Write the unmask register of the pair's TX CQ (the pair's two CQs share one vector).
+    /// No-op until interrupt routing has succeeded.
+    pub fn arm_interrupt(&mut self) {
+        if !self.io.routed {
+            return;
+        }
+        let value = self.unmask_value();
+        self.hal.barrier_write();
+        self.hal.mmio_write32(BAR_REGS, self.io.cq_unmask, value);
+    }
+}
 /// Snapshot of a receive queue for diagnostics, read without consuming anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RxQueueState {
@@ -576,6 +632,7 @@ mod tests {
             queue_depth: depth,
             mtu: 1500,
             prefer_llq: llq,
+            msi_address: None,
         };
         let d = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
         (hal, d)
@@ -738,6 +795,7 @@ mod tests {
             queue_depth: 8,
             mtu: 1500,
             prefer_llq: true,
+            msi_address: None,
         };
         let d = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
         (hal, d)
@@ -753,7 +811,9 @@ mod tests {
         let mut q = d.queue_pair(0);
         let depth = usize::from(q.io.tx.depth);
         // More than two laps of the 8-entry ring.
-        let frames: Vec<Vec<u8>> = (0..2 * depth + 3).map(|i| frame(60 + i * 7, i as u8)).collect();
+        let frames: Vec<Vec<u8>> = (0..2 * depth + 3)
+            .map(|i| frame(60 + i * 7, i as u8))
+            .collect();
         for (i, f) in frames.iter().enumerate() {
             q.try_send(f).expect("send");
             assert_eq!(q.poll_tx_completions(ENA_POLL_BUDGET), 1);
@@ -762,7 +822,10 @@ mod tests {
             let e = &mem[slot * entry..(slot + 1) * entry];
             let phase = (i / depth) % 2 == 0;
             let meta = crate::io::TxMetaDesc::read_from(&e[..16]);
-            assert!(meta.is_plain_meta() && meta.phase() == phase, "packet {i}: {meta:?}");
+            assert!(
+                meta.is_plain_meta() && meta.phase() == phase,
+                "packet {i}: {meta:?}"
+            );
             let desc = TxDesc::read_from(&e[16..32]);
             assert!(
                 !desc.first() && desc.last() && desc.comp_req() && !desc.is_meta(),
@@ -841,7 +904,11 @@ mod tests {
         q.io.tx.doorbell = real;
         q.try_send(&frame(61, 2)).expect("send");
         assert_eq!(hal.tx_rule_faults().burst, 1);
-        assert_eq!(hal.take_wire_frames().len(), 1, "the second entry was refused");
+        assert_eq!(
+            hal.take_wire_frames().len(),
+            1,
+            "the second entry was refused"
+        );
         assert_eq!(hal.max_entries_per_doorbell(), 2);
     }
 
@@ -877,7 +944,13 @@ mod tests {
             has_llq_bar: true,
             ..PciFunction::default()
         };
-        let cfg = EnaConfig { queue_pairs: 1, queue_depth: 8, mtu: 1500, prefer_llq: false };
+        let cfg = EnaConfig {
+            queue_pairs: 1,
+            queue_depth: 8,
+            mtu: 1500,
+            prefer_llq: false,
+            msi_address: None,
+        };
         let mut d = EnaDevice::probe_with(hal.clone(), pci, cfg).expect("probe");
         let ring = d.queue_infos()[0].tx.sq_ring.expect("host ring");
         let mut q = d.queue_pair(0);

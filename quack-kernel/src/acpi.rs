@@ -9,12 +9,15 @@
 //! It finds the `ACPI0013` device `_HID` in the DSDT and SSDTs and reads the
 //! Extended Interrupt descriptor of the device's `_CRS`, which is the only
 //! thing the power-button path needs.
+use crate::iort::Iort;
 use crate::percpu::MAX_CORES;
 use crate::psci::Conduit;
 /// Maximum ECAM windows (PCI segments) recorded.
 pub const MAX_ECAM: usize = 8;
 /// Maximum GIC redistributor ranges recorded.
 pub const MAX_GICR: usize = 8;
+/// Maximum GIC ITS structures recorded.
+pub const MAX_ITS: usize = 4;
 const SDT_HEADER_LEN: usize = 36;
 /// Reasons a table is rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,14 @@ pub struct GicrRange {
     /// Length in bytes.
     pub len: u64,
 }
+/// A GIC ITS structure (type 0x0F) from MADT.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ItsInfo {
+    /// ITS identifier (matches the IORT ITS group identifiers).
+    pub id: u32,
+    /// Physical base of the 128 KiB ITS frame.
+    pub base: u64,
+}
 /// Interrupt controller and core data from MADT.
 #[derive(Clone, Debug)]
 pub struct Madt {
@@ -67,6 +78,10 @@ pub struct Madt {
     pub gicr: [GicrRange; MAX_GICR],
     /// Number of valid entries in `gicr`.
     pub gicr_count: usize,
+    /// GIC ITS structures.
+    pub its: [ItsInfo; MAX_ITS],
+    /// Number of valid entries in `its`.
+    pub its_count: usize,
     /// MPIDR of each enabled core, in MADT order (boot core is not necessarily first).
     pub mpidr: [u64; MAX_CORES],
     /// Number of valid entries in `mpidr`.
@@ -74,12 +89,17 @@ pub struct Madt {
 }
 impl Madt {
     const fn empty() -> Self {
-        Self { gicd: 0, gicr: [GicrRange { base: 0, len: 0 }; MAX_GICR], gicr_count: 0, mpidr: [0; MAX_CORES], core_count: 0 }
+        Self { gicd: 0, gicr: [GicrRange { base: 0, len: 0 }; MAX_GICR], gicr_count: 0, its: [ItsInfo { id: 0, base: 0 }; MAX_ITS], its_count: 0, mpidr: [0; MAX_CORES], core_count: 0 }
     }
     /// Valid redistributor ranges.
     #[must_use]
     pub fn gicr_ranges(&self) -> &[GicrRange] {
         &self.gicr[..self.gicr_count]
+    }
+    /// Valid GIC ITS structures.
+    #[must_use]
+    pub fn its_list(&self) -> &[ItsInfo] {
+        &self.its[..self.its_count]
     }
     /// MPIDR values of enabled cores.
     #[must_use]
@@ -116,12 +136,16 @@ pub struct AcpiInfo {
     pub fadt: Option<Fadt>,
     /// GED interrupt, if found.
     pub ged: Option<Ged>,
+    /// Parsed IORT (None when the table is absent or unusable).
+    pub iort: Option<Iort>,
+    /// Why the IORT was rejected, when it was present but unusable.
+    pub iort_error: Option<crate::iort::IortError>,
 }
 impl AcpiInfo {
     /// An empty result.
     #[must_use]
     pub const fn new() -> Self {
-        Self { ecam: [EcamRegion { base: 0, segment: 0, start_bus: 0, end_bus: 0 }; MAX_ECAM], ecam_count: 0, madt: None, fadt: None, ged: None }
+        Self { ecam: [EcamRegion { base: 0, segment: 0, start_bus: 0, end_bus: 0 }; MAX_ECAM], ecam_count: 0, madt: None, fadt: None, ged: None, iort: None, iort_error: None }
     }
     /// Valid ECAM windows.
     #[must_use]
@@ -142,6 +166,11 @@ impl AcpiInfo {
             Some(b"APIC") => self.madt = Some(parse_madt(table)?),
             Some(b"FACP") => self.fadt = Some(parse_fadt(table)?),
             Some(b"SSDT") => self.absorb_aml(table),
+            // An unusable IORT leaves `iort` as None; the interrupt path then falls back to polling.
+            Some(b"IORT") => match Iort::parse(table) {
+                Ok(i) => self.iort = Some(i),
+                Err(e) => self.iort_error = Some(e),
+            },
             _ => {}
         }
         Ok(())
@@ -207,7 +236,7 @@ pub fn parse_mcfg(table: &[u8], out: &mut [EcamRegion]) -> Result<usize, AcpiErr
     }
     Ok(n)
 }
-/// Parses MADT: GICD, GICR, and enabled GICC (for MPIDR) structures.
+/// Parses MADT: GICD, GICR, GIC ITS, and enabled GICC (for MPIDR) structures.
 ///
 /// # Errors
 /// See [`AcpiError`].
@@ -238,6 +267,11 @@ pub fn parse_madt(table: &[u8]) -> Result<Madt, AcpiError> {
             0x0E if len >= 16 && m.gicr_count < MAX_GICR => {
                 m.gicr[m.gicr_count] = GicrRange { base: rd64(e, 4), len: u64::from(rd32(e, 12)) };
                 m.gicr_count += 1;
+            }
+            // GIC ITS: ITS id at 4, base at 8.
+            0x0F if len >= 20 && m.its_count < MAX_ITS => {
+                m.its[m.its_count] = ItsInfo { id: rd32(e, 4), base: rd64(e, 8) };
+                m.its_count += 1;
             }
             _ => {}
         }
@@ -428,6 +462,30 @@ mod tests {
         assert_eq!(m.gicd, 0x3000_0000);
         assert_eq!(m.gicr_ranges(), &[GicrRange { base: 0x3010_0000, len: 0x20_0000 }]);
         assert_eq!(m.cores(), &[0x0001_0000]);
+    }
+    #[test]
+    fn madt_its_structures() {
+        let its = |id: u32, base: u64| {
+            let mut e = [0u8; 20];
+            e[0] = 0x0F;
+            e[1] = 20;
+            e[4..8].copy_from_slice(&id.to_le_bytes());
+            e[8..16].copy_from_slice(&base.to_le_bytes());
+            e
+        };
+        let mut t = header(*b"APIC", 8);
+        for i in 0..=(MAX_ITS as u32) {
+            t.extend_from_slice(&its(i, 0x3020_0000 + u64::from(i) * 0x2_0000));
+        }
+        let mut short = its(9, 1);
+        short[1] = 12;
+        t.extend_from_slice(&short[..12]);
+        let m = parse_madt(&finish(t)).unwrap();
+        assert_eq!(m.its_list().len(), MAX_ITS);
+        assert_eq!(m.its_list()[0], ItsInfo { id: 0, base: 0x3020_0000 });
+        assert_eq!(m.its_list()[3].id, 3);
+        let m = parse_madt(&finish(header(*b"APIC", 8))).unwrap();
+        assert!(m.its_list().is_empty());
     }
     #[test]
     fn madt_bad_entry_length() {

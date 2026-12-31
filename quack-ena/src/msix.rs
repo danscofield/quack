@@ -65,6 +65,26 @@ pub struct Msix {
     sink: DmaBuf,
 }
 
+/// Why MSI-X routing failed. The table is back to masked at the sink in every case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteError {
+    /// The function has no usable MSI-X capability.
+    NoMsix,
+    /// Entry 0 plus one entry per pair are needed.
+    TooFewVectors { needed: usize, have: usize },
+    /// A table entry did not read back as written.
+    Readback { entry: usize },
+}
+
+/// Result of a successful routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteInfo {
+    /// Entries `1..=vectors` are routed.
+    pub vectors: u16,
+    /// Message address written to them.
+    pub address: u64,
+}
+
 /// Find the MSI-X capability of the function and check its table and PBA lie inside their BARs.
 fn find<H: Hal>(hal: &H, pci: PciFunction) -> Result<MsixInfo, &'static str> {
     if hal.pci_config_read32(0) & 0xffff != u32::from(pci.vendor_id) {
@@ -140,8 +160,7 @@ impl Msix {
         let cmd = hal.pci_config_read32(PCI_COMMAND) & 0xffff;
         hal.pci_config_write32(PCI_COMMAND, cmd | PCI_COMMAND_INTX_DISABLE);
         let all_masked = (0..usize::from(info.table_size)).all(|i| {
-            hal.mmio_read32(info.table_bar, table(i, ENTRY_VECTOR_CONTROL))
-                & VECTOR_CONTROL_MASKED
+            hal.mmio_read32(info.table_bar, table(i, ENTRY_VECTOR_CONTROL)) & VECTOR_CONTROL_MASKED
                 != 0
         });
         // Linux clears Function Mask once the table is written and unmasks vectors one at a time
@@ -179,7 +198,83 @@ impl Msix {
             let off = self.info.table_offset as usize + i * ENTRY_SIZE + ENTRY_VECTOR_CONTROL;
             hal.mmio_write32(self.info.table_bar, off, 0);
         }
-        ena_log!(hal, "MSI-X: {count} table entries unmasked (message target {:#x})", self.sink.phys);
+        ena_log!(
+            hal,
+            "MSI-X: {count} table entries unmasked (message target {:#x})",
+            self.sink.phys
+        );
+    }
+
+    /// Point entries `1..=pairs` at `address` with data equal to the entry index and unmask them.
+    /// Entry 0 and the entries beyond `pairs` stay masked at the sink.
+    ///
+    /// Each entry is written masked first, then address and data, then unmasked. Every entry is
+    /// read back afterwards. On any mismatch the whole table goes back to masked at the sink and
+    /// the first bad entry is reported.
+    pub(crate) fn route_io_vectors<H: Hal>(
+        &self,
+        hal: &H,
+        pairs: usize,
+        address: u64,
+    ) -> Result<(), RouteError> {
+        let have = usize::from(self.info.table_size);
+        if pairs + 1 > have {
+            return Err(RouteError::TooFewVectors {
+                needed: pairs + 1,
+                have,
+            });
+        }
+        // Start from a known state, whatever an earlier route left.
+        self.unroute(hal);
+        for i in 1..=pairs {
+            let w = |field, v| hal.mmio_write32(self.info.table_bar, self.entry(i, field), v);
+            w(ENTRY_VECTOR_CONTROL, VECTOR_CONTROL_MASKED);
+            w(0, address as u32);
+            w(4, (address >> 32) as u32);
+            w(8, i as u32);
+            w(ENTRY_VECTOR_CONTROL, 0);
+        }
+        let bad = (0..have).find(|&i| {
+            let r = |field| hal.mmio_read32(self.info.table_bar, self.entry(i, field));
+            let (want_addr, want_ctl) = if (1..=pairs).contains(&i) {
+                (address, 0)
+            } else {
+                (self.sink.phys, VECTOR_CONTROL_MASKED)
+            };
+            let got = u64::from(r(0)) | u64::from(r(4)) << 32;
+            got != want_addr
+                || r(8) != i as u32
+                || r(ENTRY_VECTOR_CONTROL) & VECTOR_CONTROL_MASKED != want_ctl
+        });
+        if let Some(entry) = bad {
+            self.unroute(hal);
+            ena_log!(
+                hal,
+                "MSI-X: routing readback mismatch at entry {entry}; all entries masked at the sink again"
+            );
+            return Err(RouteError::Readback { entry });
+        }
+        ena_log!(
+            hal,
+            "MSI-X: entries 1..={pairs} routed to {address:#x} and unmasked"
+        );
+        Ok(())
+    }
+
+    /// Put every entry back to masked, aimed at the sink, with data equal to its index.
+    pub(crate) fn unroute<H: Hal>(&self, hal: &H) {
+        for i in 0..usize::from(self.info.table_size) {
+            let w = |field, v| hal.mmio_write32(self.info.table_bar, self.entry(i, field), v);
+            w(ENTRY_VECTOR_CONTROL, VECTOR_CONTROL_MASKED);
+            w(0, self.sink.phys as u32);
+            w(4, (self.sink.phys >> 32) as u32);
+            w(8, i as u32);
+        }
+    }
+
+    /// BAR offset of `field` of table entry `i`.
+    fn entry(&self, i: usize, field: usize) -> usize {
+        self.info.table_offset as usize + i * ENTRY_SIZE + field
     }
 
     /// Location and size of the structures.

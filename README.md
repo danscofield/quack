@@ -6,12 +6,11 @@ Services are ordinary [axum](https://github.com/tokio-rs/axum) routers running o
 
 ## Status
 
-Prototype. It boots on a `t4g.small`, gets an address over DHCP, and passes `scripts/graviton-validate.sh`: 64 of 64 HTTP/3 requests return 200, and both receive queues carry traffic.
+Prototype. It boots on `t4g` and `c7g` instances, gets an address over DHCP, and passes `scripts/graviton-validate.sh`: 64 of 64 HTTP/3 requests return 200, and every receive queue carries traffic. On `c7g.xlarge`, every core runs in interrupt mode (see [Network interrupts](#network-interrupts)).
 
 Known limits:
 
 - IPv4 only. TCP, with HTTP/1.1 and HTTP/2 over TLS, is opt-in through the `[tcp]` section. There is no cleartext HTTP, `h2c`, or port-80 redirect.
-- ENA is polled, not interrupt driven. An idle core sleeps in `wfi` and wakes every 50 µs to 1 ms.
 - The ENA low-latency queue (LLQ) path is implemented but has not run on hardware yet. `t4g` instances do not offer LLQ, so transmit uses host-memory queues.
 - Not benchmarked yet.
 
@@ -20,8 +19,8 @@ Known limits:
 ```
 UEFI firmware
   └─ quack-boot        UEFI stub: memory map, ACPI, RNG seed, ExitBootServices
-       └─ quack-kernel  MMU, GICv3, timer, PSCI, ACPI/PCI, console, per-core executors
-            ├─ quack-ena     ENA driver (admin queue, I/O queues, RSS)
+       └─ quack-kernel  MMU, GICv3 and ITS, timer, PSCI, ACPI/PCI, console, per-core executors
+            ├─ quack-ena     ENA driver (admin queue, I/O queues, RSS, MSI-X)
             ├─ quack-net     smoltcp: Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP
             ├─ quack-http3   quiche QUIC server and HTTP/3 to axum bridge
             ├─ quack-https   TLS over TCP: HTTP/1.1 and HTTP/2 to axum, Alt-Svc (optional)
@@ -30,6 +29,7 @@ UEFI firmware
 
 - The kernel and application are one statically linked `aarch64-unknown-linux-musl` program. Syscalls go to `quack-shim` instead of a kernel, so `std`, tokio, and BoringSSL (used by quiche) work unchanged.
 - Each core runs its own tokio `current_thread` runtime and owns one ENA queue pair, its network stack, and its QUIC connections. ENA RSS steers each flow to one queue, so the packet path has no cross-core locks. The cores share only the DHCP lease and ARP replies.
+- Each queue pair has its own MSI-X vector and LPI. An idle core spins briefly, then sleeps in `wfi` until its queue's interrupt or a timer wakes it. Without a usable interrupt path the core polls instead.
 - Static content is compiled into the image as byte arrays, along with a path table.
 
 The design and requirements are in [`.kiro/specs/quack-unikernel`](.kiro/specs/quack-unikernel).
@@ -39,7 +39,7 @@ The design and requirements are in [`.kiro/specs/quack-unikernel`](.kiro/specs/q
 | Crate | Purpose |
 |---|---|
 | `quack-boot` | UEFI stub that loads the embedded kernel ELF and calls `ExitBootServices` |
-| `quack-kernel` | Kernel runtime: entry, exceptions, MMU, GICv3, timer, PSCI, ACPI, PCI, console, executor glue |
+| `quack-kernel` | Kernel runtime: entry, exceptions, MMU, GICv3, ITS and IORT, timer, PSCI, ACPI, PCI, console, executor glue |
 | `quack-shim` | Replacement for the musl syscall layer |
 | `quack-mem` | Page tables, physical page allocator, DMA allocator |
 | `quack-ena` | ENA driver over a `Hal` trait, with a software device model for host tests |
@@ -195,6 +195,50 @@ The 48 KiB term estimates BoringSSL record buffers plus hyper's read and write b
 cargo xtask build --config path/to/quack.toml --cores 4
 ```
 
+### Network interrupts
+
+Each core wakes from its ENA queue's MSI-X interrupt, delivered through the GICv3 Interrupt Translation Service (ITS) as an LPI. An idle core spins for 10 to 50 µs, then sleeps in `wfi` until a packet arrives, so a packet after an idle period is handled at once. A safety timer still wakes the core every 10 ms (1 ms while it has open connections). Under sustained load the core keeps polling and does not sleep.
+
+```toml
+[net]
+interrupts = "auto"   # default: use interrupts when every prerequisite holds, otherwise poll
+# interrupts = "off"  # always poll
+```
+
+Any other value is a configuration error. `auto` never breaks networking: when a prerequisite is missing, the core polls and the console prints the reason. In poll mode an idle core sleeps on a timer that backs off from 50 µs to 1 ms.
+
+Each core decides separately. At boot, every core that owns a queue pair raises a test LPI through the ITS and stays in interrupt mode only if it receives it. At run time, a core that repeatedly finds completions without an interrupt goes back to polling.
+
+Fallback reasons, as printed on the console:
+
+| Reason | Meaning |
+| --- | --- |
+| `disabled by config` | `[net] interrupts = "off"` |
+| `nic has no interrupts` | The device is polled only. This is the virtio path on QEMU. |
+| `no ITS in MADT` | The ACPI MADT lists no GIC ITS |
+| `no LPI support` | The GIC does not support LPIs |
+| `LPIs enabled by firmware` | `GICR_CTLR.EnableLPIs` was already set |
+| `no IORT` / `no IORT mapping` | The ACPI IORT is absent, or has no mapping for the ENA requester ID |
+| `ITS init failed` | ITS table setup or the device mapping failed |
+| `too few MSI-X vectors` | The ENA exposes fewer MSI-X vectors than queue pairs plus one |
+| `device rejected routing` | The ENA driver could not route the MSI-X vectors |
+| `attach failed` / `self-test failed` | One core failed to attach or did not receive its test LPI. Only that core polls. |
+| `lost interrupts` | A core in interrupt mode saw 16 consecutive timer wake-ups with completions and no interrupt, and went back to polling |
+
+Console lines:
+
+- `irq: mode interrupt` or `irq: mode poll (<reason>)` once, after the global checks.
+- `its: self-test ok (core N, test lpi L, T us)` or `its: self-test failed (...)` for each core's test LPI.
+- `irq: core N interrupt (lpi L, event E, self-test T us)` or `irq: core N poll (<reason>)` when a core attaches. A core that goes back to polling at run time prints `irq: core N poll (<reason>)` again.
+- Other `irq:` lines report the ITS, IORT, and redistributor values found during setup.
+- Each core's heartbeat line ends with `; irq <mode> wakes W spurious S rearms R/RACES spin HITS/MISSES sleeps Z wd D`.
+
+Per-core counters in the stats registry: `irq_wakes`, `irq_spurious`, `irq_rearms`, `irq_rearm_races`, `irq_watchdog_hits`, `spin_turns`, `spin_hits`, `spin_misses`, `parks`, `sleeps`, and `timer_wakes`.
+
+QEMU has no ENA, so its NIC is always polled, but the ITS setup and the self-test still run. `cargo xtask qemu --its on|off` (default `on`) sets `its=` on the `virt` machine. With `on`, the console shows `irq: mode poll (nic has no interrupts)`. With `off`, it shows `irq: mode poll (no ITS in MADT)`.
+
+To compare the two modes, build two images that differ only in `[net] interrupts` and pass them to `scripts/irq-compare.sh` as `AMI_INTERRUPT` and `AMI_POLL`. For each instance type in `INSTANCE_TYPES`, it reports idle wake-ups per second, ICMP and HTTP/3 latency after an idle gap (p50 and p99), and HTTP/3 latency under concurrent clients. The header of the script lists its environment variables.
+
 ## Adding a service module
 
 A module is a crate that implements `quack_service::ServiceModule` and exposes it through a `module()` function:
@@ -235,11 +279,11 @@ cargo test -p xtask --test qemu_smoke -- --nocapture
 
 The QEMU smoke test boots the image with 1 and 4 cores. It checks the boot line, the DHCP lease, an HTTP/3 request (through a host `quiche-client` when one is available), and shutdown. It skips with a message when QEMU, the firmware, or zig is missing.
 
-`scripts/graviton-validate.sh` tests a real instance. It launches an AMI and checks the boot line and ENA bring-up. It then sends HTTP/3 requests from a client host in the same VPC, checks that more than one receive queue carried traffic, and terminates the instance. When the image enables `[tcp]`, it also sends HTTP/2 and HTTP/1.1 requests over TCP and checks the protocol version, the status, and the `Alt-Svc` header (`TCP_CHECKS=0` skips this). The instance's security group must allow inbound TCP on the TCP port from the client. The header of the script lists its environment variables. For an image built from the smoke config:
+`scripts/graviton-validate.sh` tests a real instance. It launches an AMI and checks the boot line and ENA bring-up. It then sends HTTP/3 requests from a client host in the same VPC, checks that more than one receive queue carried traffic, and terminates the instance. When the image enables `[tcp]`, it also sends HTTP/2 and HTTP/1.1 requests over TCP and checks the protocol version, the status, and the `Alt-Svc` header (`TCP_CHECKS=0` skips this). `EXPECT_IRQ_MODE=interrupt` (or `poll`) also requires every core to attach in that mode and, for `interrupt`, every queue that received frames to report interrupts. The instance's security group must allow inbound TCP on the TCP port from the client. The header of the script lists its environment variables. For an image built from the smoke config:
 
 ```sh
 AMI_ID=ami-... SUBNET_ID=subnet-... SECURITY_GROUP=sg-... CLIENT_HOST=user@client \
-INSTANCE_TYPE=t4g.small QUACK_PORT=8443 REQUEST_PATH=/site/ \
+INSTANCE_TYPE=c7g.xlarge QUACK_PORT=8443 REQUEST_PATH=/site/ EXPECT_IRQ_MODE=interrupt \
 scripts/graviton-validate.sh
 ```
 
@@ -249,7 +293,8 @@ The console carries everything needed to diagnose a failed boot:
 
 - The PCI functions and ECAM windows found.
 - Each ENA initialization step, with the values read and the choices made. On failure it adds the register and admin completion state, then a BAR0 register dump.
-- A heartbeat from each core every 10 seconds, with its poll count, frames received and sent, and receive ring state.
+- A heartbeat from each core every 10 seconds, with its poll count, frames received and sent, receive ring state, and interrupt counters.
+- The interrupt mode of each core and, when a core polls, the reason.
 - Fault reports with `ESR_EL1`, `FAR_EL1`, and `ELR_EL1`.
 
 To map an `ELR_EL1` value to code, disassemble the kernel ELF from the same build. The pinned toolchain's `llvm-tools` component includes `llvm-objdump`. It is not on `PATH`:
@@ -263,6 +308,8 @@ OBJDUMP="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p
 The ELF must come from the build that produced the image. `BOOTAA64.EFI` embeds it, so a later rebuild gives different addresses.
 
 Counters are served at `/_quack/stats` when the stats module is mounted there.
+
+Two debug-only kernel features help when interrupts do not come up. Build with `QUACK_KERNEL_FEATURES=irq-selftest-advisory` to keep a core in interrupt mode after a failed self-test and log every ITS command and the GIC state. Add `irq-selftest-skip` to skip the self-test entirely. Do not ship images built with either.
 
 ## License
 

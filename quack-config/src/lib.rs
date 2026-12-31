@@ -99,11 +99,28 @@ pub struct TcpConfig {
     pub alt_svc_max_age_secs: u32,
 }
 
+/// Whether the kernel may use NIC interrupts (`[net] interrupts`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InterruptsPolicy {
+    /// Use interrupts when every prerequisite holds, otherwise poll.
+    #[default]
+    Auto,
+    /// Always poll.
+    Off,
+}
+
+/// Network settings from the optional `[net]` table.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetConfig {
+    pub interrupts: InterruptsPolicy,
+}
+
 /// Validated build configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildConfig {
     pub server: ServerConfig,
     pub tcp: TcpConfig,
+    pub net: NetConfig,
     pub tls: TlsSource,
     pub content_dir: PathBuf,
     pub log_lines_per_second: u32,
@@ -229,6 +246,21 @@ fn parse_tcp(root: &Table, server: &ServerConfig) -> Result<TcpConfig, ConfigErr
     })
 }
 
+fn parse_net(root: &Table) -> Result<NetConfig, ConfigError> {
+    let t = match root.get("net") {
+        None => return Ok(NetConfig::default()),
+        Some(Value::Table(t)) => t,
+        Some(_) => return Err(invalid("net", "expected a table")),
+    };
+    let interrupts = match t.get("interrupts") {
+        None => InterruptsPolicy::Auto,
+        Some(Value::String(s)) if s == "auto" => InterruptsPolicy::Auto,
+        Some(Value::String(s)) if s == "off" => InterruptsPolicy::Off,
+        Some(_) => return Err(invalid("net.interrupts", "expected \"auto\" or \"off\"")),
+    };
+    Ok(NetConfig { interrupts })
+}
+
 fn parse_tls(root: &Table) -> Result<TlsSource, ConfigError> {
     let t = table(root, "tls", "tls")?;
     let dev = boolean(t, "dev_self_signed", "tls.dev_self_signed")?.unwrap_or(false);
@@ -284,13 +316,14 @@ impl BuildConfig {
         let root = Table::from_str(text).map_err(|e| invalid("quack.toml", e.to_string()))?;
         let server = parse_server(&root)?;
         let tcp = parse_tcp(&root, &server)?;
+        let net = parse_net(&root)?;
         let tls = parse_tls(&root)?;
         let content = table(&root, "content", "content")?;
         let content_dir = PathBuf::from(string(content, "dir", "content.dir")?);
         let log = table(&root, "log", "log")?;
         let log_lines_per_second = uint(log, "lines_per_second", "log.lines_per_second", 1)?;
         let modules = parse_modules(&root)?;
-        Ok(Self { server, tcp, tls, content_dir, log_lines_per_second, modules })
+        Ok(Self { server, tcp, net, tls, content_dir, log_lines_per_second, modules })
     }
 
     /// Reads and parses the file at `path`.
