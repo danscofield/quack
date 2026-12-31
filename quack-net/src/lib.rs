@@ -8,6 +8,11 @@ extern crate alloc;
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mem;
+#[cfg(any(test, feature = "mock"))]
+pub mod link;
+mod tcp_io;
+
+pub use tcp_io::{TCP_DEAD_PEER_TIMEOUT, TcpBuffers, TcpError, TcpListener, TcpStream};
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -23,10 +28,11 @@ use core::time::Duration as CoreDuration;
 
 use smoltcp::iface::{Config, Interface, PollResult as IfacePollResult, SocketHandle, SocketSet};
 use smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
-use smoltcp::socket::{dhcpv4, udp};
+use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::wire::{
-    ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, HardwareAddress,
-    Icmpv4Packet, IpAddress, IpCidr, IpEndpoint, IpProtocol, Ipv4Cidr, Ipv4Packet, UdpPacket,
+    ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol,
+    HardwareAddress, Icmpv4Packet, IpAddress, IpCidr, IpEndpoint, IpProtocol, Ipv4Cidr, Ipv4Packet,
+    TcpPacket, UdpPacket,
 };
 
 pub use smoltcp::time::{Duration, Instant};
@@ -89,6 +95,8 @@ pub struct NetCounters {
     pub rx_dropped_oversize: u64,
     /// IPv4 fragments, which are not reassembled.
     pub rx_dropped_fragment: u64,
+    /// IPv4 TCP segments with an invalid checksum.
+    pub rx_dropped_tcp: u64,
     /// Frames sent to the device.
     pub tx_frames: u64,
     /// Times the device reported [`TxFull`] and the frame was held back.
@@ -99,7 +107,10 @@ impl NetCounters {
     /// Frames discarded for any reason.
     #[must_use]
     pub fn rx_dropped(&self) -> u64 {
-        self.rx_dropped_net + self.rx_dropped_oversize + self.rx_dropped_fragment
+        self.rx_dropped_net
+            + self.rx_dropped_oversize
+            + self.rx_dropped_fragment
+            + self.rx_dropped_tcp
     }
 }
 
@@ -165,6 +176,8 @@ type ArpTap = Box<dyn FnMut(&[u8])>;
 struct Waiter {
     rx: Option<Waker>,
     tx: Option<Waker>,
+    /// A task blocked in `TcpListener::accept`, registered on every pool socket.
+    accept: Option<Waker>,
 }
 
 /// IPv4/UDP/ICMP/ARP/DHCP network stack over a [`NetDevice`].
@@ -180,6 +193,8 @@ pub struct NetStack<D: NetDevice> {
     dhcp_attempt: u32,
     dhcp_deadline: Instant,
     waiters: Vec<(SocketHandle, Waiter)>,
+    /// TCP sockets whose owner is gone, kept until smoltcp reports them `Closed`.
+    orphans: Vec<SocketHandle>,
     log: Option<LogSink>,
     arp_tap: Option<ArpTap>,
     mac: EthernetAddress,
@@ -198,7 +213,10 @@ impl<D: NetDevice> core::fmt::Debug for NetStack<D> {
 
 impl<D: NetDevice> NetStack<D> {
     /// Create the stack and start DHCP. Call once the link is ready.
-    pub fn new(mut device: D, now: Instant) -> Self {
+    ///
+    /// `random_seed` seeds smoltcp's TCP initial sequence numbers and ephemeral ports. Take it
+    /// from the kernel entropy source, with a different value per core.
+    pub fn new(mut device: D, now: Instant, random_seed: u64) -> Self {
         let mac = EthernetAddress(device.mac());
         let mtu = device.mtu();
         let mut rx_queue = VecDeque::new();
@@ -212,7 +230,9 @@ impl<D: NetDevice> NetStack<D> {
                 &mut counters,
                 mtu,
             );
-            Interface::new(Config::new(HardwareAddress::Ethernet(mac)), &mut phy, now)
+            let mut config = Config::new(HardwareAddress::Ethernet(mac));
+            config.random_seed = random_seed;
+            Interface::new(config, &mut phy, now)
         };
         let mut sockets = SocketSet::new(Vec::new());
         let mut dhcp = dhcpv4::Socket::new();
@@ -234,6 +254,7 @@ impl<D: NetDevice> NetStack<D> {
             dhcp_attempt: 0,
             dhcp_deadline: now + Duration::from(dhcp_backoff(0)),
             waiters: Vec::new(),
+            orphans: Vec::new(),
             log: None,
             arp_tap: None,
             mac,
@@ -441,46 +462,90 @@ impl<D: NetDevice> NetStack<D> {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        self.reap_orphans();
         self.wake_ready();
         result
     }
 
     fn waiter(&mut self, handle: UdpSocketHandle) -> &mut Waiter {
+        self.waiter_for(handle.0)
+    }
+
+    fn waiter_for(&mut self, handle: SocketHandle) -> &mut Waiter {
         let i = self
             .waiters
             .iter()
-            .position(|(h, _)| *h == handle.0)
+            .position(|(h, _)| *h == handle)
             .unwrap_or_else(|| {
-                self.waiters.push((handle.0, Waiter::default()));
+                self.waiters.push((handle, Waiter::default()));
                 self.waiters.len() - 1
             });
         &mut self.waiters[i].1
     }
 
+    /// Forget the waiters of a socket that is going away.
+    fn drop_waiter(&mut self, handle: SocketHandle) {
+        self.waiters.retain(|(h, _)| *h != handle);
+    }
+
+    /// Remove orphaned TCP sockets that are `Closed` and have sent their final reset (smoltcp
+    /// clears the remote endpoint once the connection is forgotten).
+    fn reap_orphans(&mut self) {
+        let sockets = &mut self.sockets;
+        self.orphans.retain(|&handle| {
+            let done = sockets
+                .iter()
+                .find(|(h, _)| *h == handle)
+                .is_none_or(|(_, s)| match s {
+                    smoltcp::socket::Socket::Tcp(t) => {
+                        t.state() == tcp::State::Closed && t.remote_endpoint().is_none()
+                    }
+                    _ => true,
+                });
+            if done {
+                // A handle that is already gone is skipped by the `find` above.
+                if sockets.iter().any(|(h, _)| h == handle) {
+                    sockets.remove(handle);
+                }
+            }
+            !done
+        });
+    }
+
     /// Wake tasks whose socket can now receive or send. Called at the end of every
     /// [`poll`](Self::poll), which is also where descriptors freed by Tx completions are
     /// reused, so a sender blocked on a full device resumes here.
+    ///
+    /// TCP streams wake the reader on `can_recv() || !may_recv()` and the writer on
+    /// `can_send() || !may_send()`. A pool socket of a listener wakes the acceptor once it
+    /// leaves `Listen` and `SynReceived` (established, or failed).
     fn wake_ready(&mut self) {
         for (handle, waiter) in &mut self.waiters {
-            let Some(socket) = self
-                .sockets
-                .iter_mut()
-                .find(|(h, _)| h == handle)
-                .and_then(|(_, s)| <udp::Socket as smoltcp::socket::AnySocket>::downcast_mut(s))
-            else {
+            let Some((_, socket)) = self.sockets.iter_mut().find(|(h, _)| h == handle) else {
                 continue;
             };
-            if socket.can_recv() {
-                if let Some(w) = waiter.rx.take() {
-                    w.wake();
-                }
-            }
-            if socket.can_send() {
-                if let Some(w) = waiter.tx.take() {
+            let (rx_ready, tx_ready, accept_ready) = match socket {
+                smoltcp::socket::Socket::Udp(s) => (s.can_recv(), s.can_send(), false),
+                smoltcp::socket::Socket::Tcp(s) => (
+                    s.can_recv() || !s.may_recv(),
+                    s.can_send() || !s.may_send(),
+                    !matches!(s.state(), tcp::State::Listen | tcp::State::SynReceived),
+                ),
+                smoltcp::socket::Socket::Dhcpv4(_) => continue,
+            };
+            for (ready, slot) in [
+                (rx_ready, &mut waiter.rx),
+                (tx_ready, &mut waiter.tx),
+                (accept_ready, &mut waiter.accept),
+            ] {
+                if ready && let Some(w) = slot.take() {
                     w.wake();
                 }
             }
         }
+        // Entries without a waiting task are recreated on demand.
+        self.waiters
+            .retain(|(_, w)| w.rx.is_some() || w.tx.is_some() || w.accept.is_some());
     }
 
     fn pull_rx(&mut self) -> usize {
@@ -509,6 +574,7 @@ impl<D: NetDevice> NetStack<D> {
                 Verdict::Malformed => counters.rx_dropped_net += 1,
                 Verdict::Oversize => counters.rx_dropped_oversize += 1,
                 Verdict::Fragment => counters.rx_dropped_fragment += 1,
+                Verdict::TcpChecksum => counters.rx_dropped_tcp += 1,
             }
         })
     }
@@ -730,6 +796,7 @@ enum Verdict {
     Malformed,
     Oversize,
     Fragment,
+    TcpChecksum,
 }
 
 /// Whether `frame` is an Ethernet/IPv4 ARP reply.
@@ -742,7 +809,10 @@ fn is_arp_reply(frame: &[u8]) -> bool {
                 .is_some_and(|r| {
                     matches!(
                         r,
-                        ArpRepr::EthernetIpv4 { operation: ArpOperation::Reply, .. }
+                        ArpRepr::EthernetIpv4 {
+                            operation: ArpOperation::Reply,
+                            ..
+                        }
                     )
                 })
     })
@@ -808,6 +878,14 @@ fn classify_ipv4(bytes: &[u8], cidr: Option<Ipv4Cidr>, mtu: usize) -> Verdict {
     } else {
         None
     };
+    if protocol == IpProtocol::Tcp {
+        let Ok(tcp) = TcpPacket::new_checked(payload) else {
+            return Verdict::Malformed;
+        };
+        if !tcp.verify_checksum(&addresses.0, &addresses.1) {
+            return Verdict::TcpChecksum;
+        }
+    }
     if protocol == IpProtocol::Icmp {
         let Ok(icmp) = Icmpv4Packet::new_checked(payload) else {
             return Verdict::Malformed;
@@ -945,6 +1023,12 @@ impl<D: NetDevice> Device for Phy<'_, D> {
 
 #[cfg(test)]
 mod frame_accounting_tests;
+#[cfg(test)]
+mod tcp_backlog_prop;
+#[cfg(test)]
+mod tcp_buffer_prop;
+#[cfg(test)]
+mod tcp_stream_prop;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

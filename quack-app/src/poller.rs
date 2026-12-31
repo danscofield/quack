@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::cell::{RefCell, UnsafeCell};
 use core::net::Ipv4Addr;
 use core::sync::atomic::Ordering;
-use quack_http3::DrainHandle;
+use crate::drain::{DrainList, Drainable};
 use quack_kernel::percpu::MAX_CORES;
 use quack_kernel::platform;
 use quack_kernel::runtime::NetPoller;
@@ -47,14 +47,14 @@ fn forward_arp(from: usize, cores: usize, frame: &[u8]) {
 pub struct CoreState {
     core: usize,
     stack: SharedStack<CoreNic>,
-    net: MirrorSet<8>,
+    net: MirrorSet<9>,
     ena: MirrorSet<6>,
     log_dropped: Option<Mirror>,
     last_rx: u64,
     last_tx: u64,
     addr: Option<Ipv4Addr>,
     published: Option<Lease>,
-    drain: Option<DrainHandle>,
+    drain: DrainList,
     open: usize,
     next_deadline_us: Option<u64>,
     /// Calls to `poll`, for the heartbeat.
@@ -86,7 +86,15 @@ fn instant(now_us: u64) -> Instant {
 /// core's slot. `cores` is the number of cores with a stack, which share ARP replies. Call on
 /// that core.
 pub fn install(core: usize, cores: usize, device: CoreNic) {
-    let mut stack = NetStack::new(device, instant(platform::now_micros()));
+    let mut seed = [0u8; 8];
+    // Per-core entropy for TCP sequence numbers and ephemeral ports. Without an entropy
+    // source, mix in the core number and clock so cores still differ.
+    let seed = if quack_kernel::rng::getrandom(&mut seed, 0).is_ok() {
+        u64::from_le_bytes(seed)
+    } else {
+        platform::now_micros() ^ ((core as u64) << 56)
+    };
+    let mut stack = NetStack::new(device, instant(platform::now_micros()), seed);
     stack.set_log(|line| log().warn("net", format_args!("{line}")));
     if cores > 1 {
         stack.set_arp_reply_tap(move |frame| forward_arp(core, cores, frame));
@@ -103,7 +111,7 @@ pub fn install(core: usize, cores: usize, device: CoreNic) {
         last_tx: 0,
         addr: None,
         published: None,
-        drain: None,
+        drain: DrainList::default(),
         open: 0,
         next_deadline_us: None,
         polls: 0,
@@ -118,10 +126,10 @@ pub fn stack(core: usize) -> Option<SharedStack<CoreNic>> {
     with_core(core, |st| Rc::clone(&st.stack))
 }
 
-/// Connects the core's QUIC server to address-change and shutdown draining and to the
-/// open-connection count the power-off logic waits on.
-pub fn set_drain(core: usize, handle: DrainHandle) {
-    with_core(core, |st| st.drain = Some(handle));
+/// Connects a server of this core (QUIC or TCP) to address-change and shutdown draining and to
+/// the open-connection count the power-off logic waits on.
+pub fn set_drain(core: usize, handle: impl Drainable + 'static) {
+    with_core(core, |st| st.drain.push(handle));
 }
 
 impl CoreState {
@@ -153,11 +161,12 @@ impl CoreState {
             log().info(
                 "net",
                 format_args!(
-                    "core {}: polls {}, net rx {} tx {}; {}",
+                    "core {}: polls {}, net rx {} tx {}, tcp {}; {}",
                     self.core,
                     self.polls,
                     counters.rx_frames,
                     counters.tx_frames,
+                    self.drain.open_tcp(),
                     rx.as_deref().unwrap_or("no driver state")
                 ),
             );
@@ -184,19 +193,19 @@ impl CoreState {
         let now = self.stack.borrow().ipv4_addr();
         if self.addr.is_some() && now != self.addr {
             log().warn("net", format_args!("address changed from {:?} to {now:?}; draining", self.addr));
-            if let Some(h) = &self.drain {
-                h.drain();
-            }
+            self.drain.drain_all();
         }
         self.addr = now;
     }
 
     fn track_connections(&mut self) {
-        let Some(h) = &self.drain else { return };
-        if platform::SHUTDOWN.is_draining() {
-            h.drain();
+        if self.drain.is_empty() {
+            return;
         }
-        let open = h.open_connections();
+        if platform::SHUTDOWN.is_draining() {
+            self.drain.drain_all();
+        }
+        let open = self.drain.open_connections();
         for _ in self.open..open {
             platform::SHUTDOWN.connection_opened();
         }

@@ -32,6 +32,7 @@ quack-boot = { path = "../quack-boot", default-features = false }
 quack-counters = { path = "../quack-counters" }
 quack-ena = { path = "../quack-ena" }
 quack-http3 = { path = "../quack-http3" }
+quack-https = { path = "../quack-https" }
 quack-kernel = { path = "../quack-kernel" }
 quack-log = { path = "../quack-log" }
 quack-mem = { path = "../quack-mem" }
@@ -41,7 +42,7 @@ quack-shim = { path = "../quack-shim" }
 quack-static = { path = "../quack-static" }
 quack-stats = { path = "../quack-stats" }
 quack-virtio-net = { path = "../quack-virtio-net", optional = true }
-tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time", "macros"] }
 
 [build-dependencies]
 quack-config = { path = "../quack-config" }

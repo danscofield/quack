@@ -8,13 +8,14 @@ use quack_ena::EnaCounters;
 use quack_net::NetCounters;
 
 /// Registry names of the network stack counters, in [`net_values`] order.
-pub const NET_NAMES: [&str; 8] = [
+pub const NET_NAMES: [&str; 9] = [
     "net_rx_frames",
     "net_rx_accepted",
     "net_rx_filtered",
     "net_rx_dropped_net",
     "net_rx_dropped_oversize",
     "net_rx_dropped_fragment",
+    "net_rx_dropped_tcp",
     "net_tx_frames",
     "net_tx_stalled",
 ];
@@ -26,8 +27,8 @@ pub const LOG_DROPPED: &str = "log_dropped";
 
 /// Network stack counters as an array matching [`NET_NAMES`].
 #[must_use]
-pub fn net_values(c: &NetCounters) -> [u64; 8] {
-    [c.rx_frames, c.rx_accepted, c.rx_filtered, c.rx_dropped_net, c.rx_dropped_oversize, c.rx_dropped_fragment, c.tx_frames, c.tx_stalled]
+pub fn net_values(c: &NetCounters) -> [u64; 9] {
+    [c.rx_frames, c.rx_accepted, c.rx_filtered, c.rx_dropped_net, c.rx_dropped_oversize, c.rx_dropped_fragment, c.rx_dropped_tcp, c.tx_frames, c.tx_stalled]
 }
 /// ENA counters as an array matching [`ENA_NAMES`].
 #[must_use]

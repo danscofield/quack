@@ -84,10 +84,26 @@ pub struct ModuleSpec {
     pub mount: String,
 }
 
+/// TCP listener settings from the optional `[tcp]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpConfig {
+    pub enabled: bool,
+    pub port: u16,
+    pub max_connections: u32,
+    pub backlog: u16,
+    pub rx_buffer_bytes: u32,
+    pub tx_buffer_bytes: u32,
+    pub handshake_timeout: Duration,
+    pub idle_timeout: Duration,
+    pub alt_svc: bool,
+    pub alt_svc_max_age_secs: u32,
+}
+
 /// Validated build configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildConfig {
     pub server: ServerConfig,
+    pub tcp: TcpConfig,
     pub tls: TlsSource,
     pub content_dir: PathBuf,
     pub log_lines_per_second: u32,
@@ -154,6 +170,65 @@ fn parse_server(root: &Table) -> Result<ServerConfig, ConfigError> {
     Ok(ServerConfig { port, max_connections, idle_timeout: Duration::from_secs(secs), retry })
 }
 
+/// Reads an optional integer in `min..=max`, returning `default` when absent.
+fn opt_uint(
+    t: &Table,
+    key: &str,
+    field: &'static str,
+    range: (i64, i64),
+    default: i64,
+) -> Result<i64, ConfigError> {
+    match t.get(key) {
+        None => Ok(default),
+        Some(Value::Integer(n)) if (range.0..=range.1).contains(n) => Ok(*n),
+        Some(Value::Integer(_)) => {
+            Err(invalid(field, format!("must be between {} and {}", range.0, range.1)))
+        }
+        Some(_) => Err(invalid(field, "expected an integer")),
+    }
+}
+
+fn parse_tcp(root: &Table, server: &ServerConfig) -> Result<TcpConfig, ConfigError> {
+    let empty = Table::new();
+    let t = match root.get("tcp") {
+        None => &empty,
+        Some(Value::Table(t)) => t,
+        Some(_) => return Err(invalid("tcp", "expected a table")),
+    };
+    let enabled = boolean(t, "enabled", "tcp.enabled")?.unwrap_or(false);
+    let alt_svc = boolean(t, "alt_svc", "tcp.alt_svc")?.unwrap_or(true);
+    let port = opt_uint(t, "port", "tcp.port", (1, 65535), i64::from(server.port))?;
+    let max_connections =
+        opt_uint(t, "max_connections", "tcp.max_connections", (1, 65535), 1024)?;
+    let backlog = opt_uint(t, "backlog", "tcp.backlog", (1, 256), 16)?;
+    let rx = opt_uint(t, "rx_buffer_bytes", "tcp.rx_buffer_bytes", (4096, 1_048_576), 65536)?;
+    let tx = opt_uint(t, "tx_buffer_bytes", "tcp.tx_buffer_bytes", (4096, 1_048_576), 65536)?;
+    let handshake =
+        opt_uint(t, "handshake_timeout_secs", "tcp.handshake_timeout_secs", (1, 300), 10)?;
+    let idle_default = i64::try_from(server.idle_timeout.as_secs()).unwrap_or(3600).min(3600);
+    let idle = opt_uint(t, "idle_timeout_secs", "tcp.idle_timeout_secs", (1, 3600), idle_default)?;
+    let max_age = opt_uint(
+        t,
+        "alt_svc_max_age_secs",
+        "tcp.alt_svc_max_age_secs",
+        (0, 2_147_483_647),
+        86400,
+    )?;
+    // Every value was range-checked above, so the narrowing conversions cannot fail.
+    Ok(TcpConfig {
+        enabled,
+        port: u16::try_from(port).unwrap_or(u16::MAX),
+        max_connections: u32::try_from(max_connections).unwrap_or(u32::MAX),
+        backlog: u16::try_from(backlog).unwrap_or(u16::MAX),
+        rx_buffer_bytes: u32::try_from(rx).unwrap_or(u32::MAX),
+        tx_buffer_bytes: u32::try_from(tx).unwrap_or(u32::MAX),
+        handshake_timeout: Duration::from_secs(u64::try_from(handshake).unwrap_or(0)),
+        idle_timeout: Duration::from_secs(u64::try_from(idle).unwrap_or(0)),
+        alt_svc,
+        alt_svc_max_age_secs: u32::try_from(max_age).unwrap_or(u32::MAX),
+    })
+}
+
 fn parse_tls(root: &Table) -> Result<TlsSource, ConfigError> {
     let t = table(root, "tls", "tls")?;
     let dev = boolean(t, "dev_self_signed", "tls.dev_self_signed")?.unwrap_or(false);
@@ -208,13 +283,14 @@ impl BuildConfig {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let root = Table::from_str(text).map_err(|e| invalid("quack.toml", e.to_string()))?;
         let server = parse_server(&root)?;
+        let tcp = parse_tcp(&root, &server)?;
         let tls = parse_tls(&root)?;
         let content = table(&root, "content", "content")?;
         let content_dir = PathBuf::from(string(content, "dir", "content.dir")?);
         let log = table(&root, "log", "log")?;
         let log_lines_per_second = uint(log, "lines_per_second", "log.lines_per_second", 1)?;
         let modules = parse_modules(&root)?;
-        Ok(Self { server, tls, content_dir, log_lines_per_second, modules })
+        Ok(Self { server, tcp, tls, content_dir, log_lines_per_second, modules })
     }
 
     /// Reads and parses the file at `path`.
@@ -290,6 +366,41 @@ mount = "/_quack"
         assert_eq!(field_of(&GOOD.replace("mount = \"/_quack\"", "mount = \"x\"")), "module.mount");
         assert_eq!(field_of(&GOOD.replace("lines_per_second = 200", "lines_per_second = 0")), "log.lines_per_second");
         assert_eq!(field_of("not toml ="), "quack.toml");
+    }
+
+    #[test]
+    fn absent_tcp_table_uses_defaults() {
+        let t = BuildConfig::parse(GOOD).unwrap().tcp;
+        assert!(!t.enabled);
+        assert_eq!(t.port, 443);
+        assert_eq!(t.idle_timeout, Duration::from_secs(30));
+        assert_eq!((t.max_connections, t.backlog), (1024, 16));
+        assert_eq!((t.rx_buffer_bytes, t.tx_buffer_bytes), (65536, 65536));
+        assert_eq!(t.handshake_timeout, Duration::from_secs(10));
+        assert!(t.alt_svc);
+        assert_eq!(t.alt_svc_max_age_secs, 86400);
+    }
+
+    #[test]
+    fn tcp_values_parse_and_invalid_ones_name_the_field() {
+        let with = |body: &str| format!("{GOOD}\n[tcp]\n{body}\n");
+        let t = BuildConfig::parse(&with("enabled = true\nport = 8443\nbacklog = 256")).unwrap().tcp;
+        assert!(t.enabled);
+        assert_eq!((t.port, t.backlog), (8443, 256));
+        for (body, field) in [
+            ("enabled = 1", "tcp.enabled"),
+            ("port = 0", "tcp.port"),
+            ("max_connections = 65536", "tcp.max_connections"),
+            ("backlog = 257", "tcp.backlog"),
+            ("rx_buffer_bytes = 4095", "tcp.rx_buffer_bytes"),
+            ("tx_buffer_bytes = \"x\"", "tcp.tx_buffer_bytes"),
+            ("handshake_timeout_secs = 301", "tcp.handshake_timeout_secs"),
+            ("idle_timeout_secs = 3601", "tcp.idle_timeout_secs"),
+            ("alt_svc = \"yes\"", "tcp.alt_svc"),
+            ("alt_svc_max_age_secs = 2147483648", "tcp.alt_svc_max_age_secs"),
+        ] {
+            assert_eq!(field_of(&with(body)), field, "{body}");
+        }
     }
 
     #[test]

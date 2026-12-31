@@ -62,7 +62,7 @@ proptest! {
         payload in proptest::collection::vec(any::<u8>(), 0..1000),
     ) {
         prop_assume!(src_host != 5);
-        let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0));
+        let mut s = NetStack::new(MemDevice::new(MAC, MTU), Instant::from_millis(0), 0);
         s.set_static_ipv4(Ipv4Cidr::new(IP, 24), None);
         let handles: Vec<(u16, UdpSocketHandle)> =
             bound.iter().map(|&p| (p, s.udp_bind(p).unwrap())).collect();
