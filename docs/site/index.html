@@ -14,14 +14,14 @@
       <nav>
         <a href="#what">What it is</a>
         <a href="#how">How it works</a>
+        <a href="#bench">Benchmark</a>
       </nav>
     </div>
   </header>
 
   <main id="content" class="wrap">
     <div class="hero" id="top">
-      <p class="kicker">Prototype · AWS Graviton · HTTP/3</p>
-      <h1>A Rust unikernel that boots on Graviton and serves HTTP/3.</h1>
+      <h1>QUACK</h1>
       <p class="lede">QUACK (QUIC Unikernel Application) is a Rust unikernel that boots directly on AWS Graviton (aarch64, Nitro) EC2 instances and serves HTTP/3, with optional HTTP/1.1 and HTTP/2 over TCP. There is no operating system, filesystem, or user/kernel split: one image holds the kernel runtime, an ENA network driver, an IPv4 UDP and TCP stack, a QUIC and HTTP/3 server, an optional TLS server for HTTP/1.1 and HTTP/2, and the web service modules linked in at build time.</p>
     </div>
 
@@ -34,8 +34,7 @@
       <p>Known limits:</p>
       <ul class="plain">
         <li>IPv4 only. TCP, with HTTP/1.1 and HTTP/2 over TLS, is opt-in through the <code>[tcp]</code> section. There is no cleartext HTTP, <code>h2c</code>, or port-80 redirect.</li>
-        <li>The ENA low-latency queue (LLQ) transmit path has run on <code>c7g</code> hardware, including the recorded <code>c7g.xlarge</code> benchmark where each console shows <code>tx LLQ</code>. The user reports that the path has run many times. <code>t4g</code> instances do not offer LLQ, so those instances transmit with host-memory queues.</li>
-        <li>Not benchmarked yet.</li>
+        <li>The ENA low-latency queue (LLQ) transmit path has run on <code>c7g</code> hardware, including the recorded <code>c7g.xlarge</code> benchmark where each console shows <code>tx LLQ</code>. <code>t4g</code> instances do not offer LLQ, so those instances transmit with host-memory queues.</li>
       </ul>
     </section>
 
@@ -98,6 +97,82 @@
             ├─ quack-https   TLS over TCP: HTTP/1.1 and HTTP/2 to axum, Alt-Svc (optional)
             └─ modules       axum routers (quack-static, quack-stats, ...)</pre>
       </noscript>
+    </section>
+
+    <section id="bench">
+      <h2>Benchmark</h2>
+      <p>One recorded run on <code>c7g.xlarge</code>: oha over HTTP/3, <code>main</code> at <code>a4e44e3</code> versus the zero-copy branch built as <code>buffered</code> and <code>direct</code>. Each cell is one 20&nbsp;s run.</p>
+      <p>The table is the 64-connection cell for each response size. Requests per second are <code>summary.requestsPerSec</code>, shown to two decimal places. p99 is <code>latencyPercentiles.p99</code> in milliseconds, shown to three decimal places. Source files: <code>bench/2026-12-31-c7g-zero-copy/results/&lt;image&gt;/oha-&lt;size&gt;-c64.json</code>.</p>
+      <div class="table-wrap">
+        <table class="bench">
+          <caption>64 connections, recorded oha results</caption>
+          <thead>
+            <tr>
+              <th scope="col">Size</th>
+              <th scope="col">Image</th>
+              <th scope="col">Requests/s</th>
+              <th scope="col">p99 (ms)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">1 KiB</th>
+              <td>main</td>
+              <td>32,334.16</td>
+              <td>5.868</td>
+            </tr>
+            <tr>
+              <th scope="row">1 KiB</th>
+              <td>buffered</td>
+              <td>32,775.29</td>
+              <td>3.508</td>
+            </tr>
+            <tr>
+              <th scope="row">1 KiB</th>
+              <td>direct</td>
+              <td>37,245.50</td>
+              <td>5.523</td>
+            </tr>
+            <tr>
+              <th scope="row">64 KiB</th>
+              <td>main</td>
+              <td>8,098.31</td>
+              <td>49.221</td>
+            </tr>
+            <tr>
+              <th scope="row">64 KiB</th>
+              <td>buffered</td>
+              <td>14,913.88</td>
+              <td>36.224</td>
+            </tr>
+            <tr>
+              <th scope="row">64 KiB</th>
+              <td>direct</td>
+              <td>16,840.44</td>
+              <td>6.457</td>
+            </tr>
+            <tr>
+              <th scope="row">1 MiB</th>
+              <td>main</td>
+              <td>641.31</td>
+              <td>876.976</td>
+            </tr>
+            <tr>
+              <th scope="row">1 MiB</th>
+              <td>buffered</td>
+              <td>1,349.35</td>
+              <td>88.402</td>
+            </tr>
+            <tr>
+              <th scope="row">1 MiB</th>
+              <td>direct</td>
+              <td>1,347.99</td>
+              <td>99.362</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>At 64 KiB and 64 connections, direct is higher than main. At 1 MiB and 64 connections, buffered and direct are close to each other.</p>
     </section>
   </main>
 
