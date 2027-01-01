@@ -78,7 +78,7 @@ cargo xtask package
 
 Builds are reproducible. Directory walks are sorted, timestamps are fixed through `SOURCE_DATE_EPOCH`, paths are remapped, and the GPT and FAT writer is deterministic.
 
-`xtask/smoke/quack.toml` is the only config in the repository. It listens on UDP 8443 and, with `[tcp]` enabled, TCP 8443. It serves its `site/` directory under `/site`. Write your own `quack.toml` for anything else (see [Configuration](#configuration)).
+`xtask/smoke/quack.toml` is the example config. It listens on UDP 8443 and, with `[tcp]` enabled, TCP 8443. It serves its `site/` directory under `/site`. Write your own `quack.toml` for anything else (see [Configuration](#configuration)).
 
 ## Run locally in QEMU
 
@@ -281,7 +281,9 @@ cargo test -p xtask --test qemu_smoke -- --nocapture
 
 `ci-checks.sh elf` needs a built image, and the target clippy step needs the cross environment. CI (`.github/workflows/ci.yml`) runs these checks on Linux in that order.
 
-`compare_udp_paths` times 1,350-byte unicast datagrams through two host stacks using preallocated slots, without encryption or NIC hardware. For an on-device comparison build the same config with and without `QUACK_KERNEL_FEATURES=buffered-quic`. The default enables direct UDP; `net_udp_rx_direct` and `net_udp_tx_direct` count datagrams that bypassed socket buffering and are subsets of `net_rx_accepted` and `net_tx_frames`.
+`compare_udp_paths` times 1,350-byte unicast datagrams through two host stacks using preallocated slots, without encryption or NIC hardware. For an on-device comparison build the same config with and without `QUACK_KERNEL_FEATURES=buffered-quic`. The default enables direct UDP; `net_udp_rx_direct` and `net_udp_tx_direct` count datagrams that bypassed socket buffering and are subsets of `net_rx_accepted` and `net_tx_frames`. `net_udp_{rx,tx}_direct_bytes` and `net_udp_{rx,tx}_buffered_bytes` count UDP payload bytes on each path. The buffered path copies each payload byte twice per direction and the direct path copies none, so the stack's copies per payload byte are `2 * buffered / (direct + buffered)`.
+
+`bench/` holds on-device benchmark runs: the config, the driver script, the raw [oha](https://github.com/hatoo/oha) reports and stats snapshots, and a summary of each run.
 
 The QEMU smoke test boots the image with 1 and 4 cores. It checks the boot line, the DHCP lease, an HTTP/3 request (through a host `quiche-client` when one is available), and shutdown. It skips with a message when QEMU, the firmware, or zig is missing.
 

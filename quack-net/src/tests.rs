@@ -241,6 +241,8 @@ fn direct_rx_filters_before_mutation_and_preserves_the_buffered_path() {
     assert!(run(&mut s, 1).sockets_changed);
     assert_eq!(*calls.borrow(), 2);
     assert_eq!(s.counters().udp_rx_direct, 1);
+    // The padded frame carries a 6-byte payload ("direct").
+    assert_eq!(s.counters().udp_rx_direct_bytes, 6);
     assert_eq!(s.counters().rx_dropped(), 2);
     let mut out = [0; 16];
     for (h, expected) in [(other.handle(), &b"other"[..]), (sock.handle(), &b"fallback"[..])] {
@@ -248,6 +250,7 @@ fn direct_rx_filters_before_mutation_and_preserves_the_buffered_path() {
         assert_eq!(&out[..n], expected);
         assert_eq!(s.udp_recv_from(h, &mut out), Err(RecvError::Empty));
     }
+    assert_eq!(s.counters().udp_rx_buffered_bytes, (b"other".len() + b"fallback".len()) as u64);
 }
 
 #[test]
@@ -291,7 +294,9 @@ fn direct_tx_resolves_the_next_hop_and_never_advances_on_a_miss_or_stall() {
         assert_eq!(udp.payload(), b"hello");
     }
     assert_eq!(shared.borrow().counters().udp_tx_direct, 2);
+    assert_eq!(shared.borrow().counters().udp_tx_direct_bytes, 10);
     shared.borrow_mut().udp_send_to(sock.handle(), b"queued", local).unwrap();
+    assert_eq!(shared.borrow().counters().udp_tx_buffered_bytes, 6);
     assert!(!sock.try_send_direct(local, 1350, &mut never));
     run(&mut shared.borrow_mut(), 2);
     assert!(sock.try_send_direct(local, 1350, &mut |_| 0));

@@ -206,6 +206,7 @@ impl<D: NetDevice> UdpSocket<D> {
         let src = SocketAddrV4::new(lease.address.address(), d.port);
         let mac = stack.mac;
         let mut sent = false;
+        let mut payload = 0;
         let reserved = stack
             .device
             .try_send_variable(HEADROOM + max_len, &mut |frame| {
@@ -215,11 +216,13 @@ impl<D: NetDevice> UdpSocket<D> {
                 }
                 emit(&mut frame[..HEADROOM + len], mac, next, src, dst);
                 sent = true;
+                payload = len;
                 HEADROOM + len
             });
         if sent {
             stack.counters.tx_frames += 1;
             stack.counters.udp_tx_direct += 1;
+            stack.counters.udp_tx_direct_bytes += payload as u64;
         }
         reserved.is_ok()
     }

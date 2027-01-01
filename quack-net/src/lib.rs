@@ -152,6 +152,26 @@ pub struct NetCounters {
     pub udp_rx_direct: u64,
     /// UDP datagrams generated directly in a TX slot (subset of `tx_frames`).
     pub udp_tx_direct: u64,
+    /// UDP payload bytes consumed directly in an RX slot. The stack copies none of them.
+    pub udp_rx_direct_bytes: u64,
+    /// UDP payload bytes generated directly in a TX slot. The stack copies none of them.
+    pub udp_tx_direct_bytes: u64,
+    /// UDP payload bytes received through a smoltcp socket. Each is copied twice: from the
+    /// frame into the socket buffer, then into the caller's buffer.
+    pub udp_rx_buffered_bytes: u64,
+    /// UDP payload bytes sent through a smoltcp socket. Each is copied twice: from the caller's
+    /// buffer into the socket buffer, then into the frame.
+    pub udp_tx_buffered_bytes: u64,
+}
+
+/// UDP payload length of an accepted IPv4 UDP frame, from the UDP length field (frames may
+/// carry Ethernet padding). Zero when the header does not fit.
+fn udp_payload_len(frame: &[u8]) -> u64 {
+    let ihl = frame.get(14).map_or(0, |b| usize::from(b & 0xf) * 4);
+    let at = 14 + ihl + 4;
+    frame
+        .get(at..at + 2)
+        .map_or(0, |b| u64::from(u16::from_be_bytes([b[0], b[1]]).saturating_sub(8)))
 }
 
 impl NetCounters {
@@ -459,7 +479,11 @@ impl<D: NetDevice> NetStack<D> {
         buf: &mut [u8],
     ) -> Result<(usize, SocketAddrV4), RecvError> {
         let socket = self.udp_mut(handle).ok_or(RecvError::BadHandle)?;
-        match socket.recv_slice(buf) {
+        let got = socket.recv_slice(buf);
+        if let Ok((n, _)) = &got {
+            self.counters.udp_rx_buffered_bytes += *n as u64;
+        }
+        match got {
             Ok((n, meta)) => match meta.endpoint.addr {
                 IpAddress::Ipv4(a) => Ok((n, SocketAddrV4::new(a, meta.endpoint.port))),
             },
@@ -483,7 +507,9 @@ impl<D: NetDevice> NetStack<D> {
         socket.send_slice(buf, endpoint).map_err(|e| match e {
             udp::SendError::BufferFull => SendError::BufferFull,
             udp::SendError::Unaddressable => SendError::Unaddressable,
-        })
+        })?;
+        self.counters.udp_tx_buffered_bytes += buf.len() as u64;
+        Ok(())
     }
 
     /// Whether a frame is held back because the device reported [`TxFull`].
@@ -663,6 +689,7 @@ impl<D: NetDevice> NetStack<D> {
                         && d.receive(frame, mac, c)
                     {
                         counters.udp_rx_direct += 1;
+                        counters.udp_rx_direct_bytes += udp_payload_len(frame);
                         return true;
                     }
                     if let Some(tap) = tap.as_mut()

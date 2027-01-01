@@ -52,7 +52,7 @@ fn forward_arp(from: usize, cores: usize, frame: &[u8]) {
 pub struct CoreState {
     core: usize,
     stack: SharedStack<CoreNic>,
-    net: MirrorSet<11>,
+    net: MirrorSet<15>,
     ena: MirrorSet<6>,
     irq: MirrorSet<11>,
     log_dropped: Option<Mirror>,
