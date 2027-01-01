@@ -916,6 +916,7 @@ dependencies = [
  "quack-boot",
  "quack-config",
  "quack-counters",
+ "quack-docs",
  "quack-ena",
  "quack-http3",
  "quack-https",
@@ -949,6 +950,18 @@ dependencies = [
 [[package]]
 name = "quack-counters"
 version = "0.1.0"
+
+[[package]]
+name = "quack-docs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "quack-service",
+ "quack-static",
+ "quack-stats",
+ "tokio",
+ "tower",
+]
 
 [[package]]
 name = "quack-ena"

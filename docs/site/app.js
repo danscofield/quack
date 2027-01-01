@@ -30,7 +30,7 @@
     },
     modules: {
       title: "modules",
-      body: "axum routers (quack-static, quack-stats, ...). The prototype ships a static content module (files embedded in the image and served from memory) and a counters module. quack-static is the static content module. quack-stats is the counters module (/_quack/stats).",
+      body: "axum routers (quack-docs, quack-static, quack-stats, ...). The default image serves the documentation site at / and mounts the counters module at /_quack. The static content module remains available for other configs. quack-docs serves docs/site. quack-static is the static content module. quack-stats is the counters module (/_quack/stats).",
     },
   };
 

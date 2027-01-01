@@ -27,7 +27,7 @@
 
     <section id="what">
       <h2>What it is</h2>
-      <p>Services are ordinary axum routers running on tokio. QUIC and HTTP/3 come from quiche, and the network stack is smoltcp. The prototype ships a static content module (files embedded in the image and served from memory) and a counters module.</p>
+      <p>Services are ordinary axum routers running on tokio. QUIC and HTTP/3 come from quiche, and the network stack is smoltcp. The default image serves this documentation site at <code>/</code> and mounts the counters module at <code>/_quack</code>. The static content module remains available for other configs; it embeds a content directory in the image and serves those files from memory.</p>
 
       <h3>Status</h3>
       <p>Prototype. It boots on <code>t4g</code> and <code>c7g</code> instances, gets an address over DHCP, and passes <code>scripts/graviton-validate.sh</code>: 64 of 64 HTTP/3 requests return 200, and every receive queue carries traffic. On <code>c7g.xlarge</code>, every core runs in interrupt mode.</p>
@@ -75,7 +75,7 @@
                 </button>
                 <button type="button" class="arch-node" role="treeitem" data-part="modules" aria-selected="false">
                   <span class="arch-name">modules</span>
-                  <span class="arch-hint">axum routers (quack-static, quack-stats, ...)</span>
+                  <span class="arch-hint">axum routers (quack-docs, quack-static, quack-stats, ...)</span>
                 </button>
               </div>
             </div>
@@ -95,7 +95,7 @@
             ├─ quack-net     smoltcp: Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP
             ├─ quack-http3   quiche QUIC server and HTTP/3 to axum bridge
             ├─ quack-https   TLS over TCP: HTTP/1.1 and HTTP/2 to axum, Alt-Svc (optional)
-            └─ modules       axum routers (quack-static, quack-stats, ...)</pre>
+            └─ modules       axum routers (quack-docs, quack-static, quack-stats, ...)</pre>
       </noscript>
     </section>
 

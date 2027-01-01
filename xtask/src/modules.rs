@@ -112,9 +112,28 @@ mod tests {
 
     #[test]
     fn overlap_names_both_modules() {
-        let c = cfg("dev_self_signed = true", &[("static", "/"), ("stats", "/_quack")]);
+        let c = cfg("dev_self_signed = true", &[("static", "/site"), ("stats", "/site/stats")]);
         let e = check_mounts(&c.modules).unwrap_err();
         assert!(e.contains("static") && e.contains("stats"), "{e}");
+    }
+
+    #[test]
+    fn root_may_coexist_with_stats() {
+        let c = cfg("dev_self_signed = true", &[("docs", "/"), ("stats", "/_quack")]);
+        check_mounts(&c.modules).unwrap();
+    }
+
+    #[test]
+    fn default_config_serves_docs_at_root() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("quack.toml");
+        let c = BuildConfig::load(&path).unwrap();
+        check_mounts(&c.modules).unwrap();
+        assert_eq!(c.content_dir, Path::new("docs/site"));
+        assert_eq!(c.modules.len(), 2);
+        assert_eq!(c.modules[0].crate_name, "quack-docs");
+        assert_eq!(c.modules[0].mount, "/");
+        assert_eq!(c.modules[1].crate_name, "quack-stats");
+        assert_eq!(c.modules[1].mount, "/_quack");
     }
 
     #[test]

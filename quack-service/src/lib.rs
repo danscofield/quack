@@ -122,9 +122,13 @@ fn check_prefix(prefix: &str) -> Result<(), &'static str> {
 }
 
 /// True when the prefixes are equal or one is a path-segment prefix of the other.
+///
+/// The root `/` is a catch-all. It overlaps another `/`, and it does not overlap a
+/// more specific sibling such as `/_quack`. [`assemble`] nests those siblings first
+/// so the root module cannot swallow them.
 fn overlaps(a: &str, b: &str) -> bool {
     if a == "/" || b == "/" {
-        return true;
+        return a == b;
     }
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     long == short || long.strip_prefix(short).is_some_and(|rest| rest.starts_with('/'))
@@ -151,8 +155,9 @@ pub fn validate_mounts(mods: &[(&str, &str)]) -> Result<(), MountError> {
 }
 
 /// Builds the ``Service_Router`` by nesting each module at its prefix. Unmatched
-/// paths get axum's default 404 fallback. A sole root module is merged, since
-/// axum cannot nest at `/`.
+/// paths get axum's default 404 fallback. A root module is merged, since axum
+/// cannot nest at `/`. Non-root mounts are applied first so a root fallback
+/// cannot swallow a sibling such as `/_quack`.
 ///
 /// # Errors
 /// Returns the [`MountError`] from [`validate_mounts`] (defensive boot-time check).
@@ -160,17 +165,22 @@ pub fn assemble(mods: &[Box<dyn ServiceModule>], ctx: &ModuleContext) -> Result<
     let pairs: Vec<(&str, &str)> = mods.iter().map(|m| (m.name(), m.mount_path())).collect();
     validate_mounts(&pairs)?;
     let mut app = Router::new();
+    let mut root = None;
     for m in mods {
         let r = m.router(ctx);
         let p = m.mount_path();
-        app = if p == "/" {
-            app.merge(r)
+        if p == "/" {
+            root = Some(r);
         } else {
             // `nest` matches `<p>` and `<p>/<rest>` but not `<p>/`; route that to the
             // module as `/` so directory requests reach it (Requirement 9.5).
-            app.route_service(&format!("{p}/"), tower::ServiceExt::map_request(r.clone(), to_module_root))
-                .nest(p, r)
-        };
+            app = app
+                .route_service(&format!("{p}/"), tower::ServiceExt::map_request(r.clone(), to_module_root))
+                .nest(p, r);
+        }
+    }
+    if let Some(r) = root {
+        app = app.merge(r);
     }
     Ok(app)
 }
@@ -290,7 +300,9 @@ mod tests {
             Err(MountError::Overlap { a: "a".into(), b: "b".into() })
         );
         assert!(validate_mounts(&[("a", "/a"), ("b", "/a")]).is_err());
-        assert!(validate_mounts(&[("r", "/"), ("b", "/b")]).is_err());
+        assert!(validate_mounts(&[("r", "/"), ("b", "/b")]).is_ok());
+        assert!(validate_mounts(&[("r", "/"), ("s", "/_quack")]).is_ok());
+        assert!(validate_mounts(&[("r", "/"), ("s", "/")]).is_err());
         assert!(validate_mounts(&[("r", "/")]).is_ok());
         assert!(matches!(validate_mounts(&[("a", "/a/")]), Err(MountError::Invalid { .. })));
         assert!(matches!(validate_mounts(&[("a", "a")]), Err(MountError::Invalid { .. })));
@@ -344,6 +356,23 @@ mod tests {
         let root: Vec<Box<dyn ServiceModule>> = vec![Box::new(M("r", "/"))];
         let app = assemble(&root, &ctx).unwrap();
         assert_eq!(status(&app, "/x").await, StatusCode::OK);
+        assert_eq!(status(&app, "/y").await, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn root_mount_coexists_with_sibling_prefix() {
+        let (ctx, _) = test_context();
+        let mods: Vec<Box<dyn ServiceModule>> = vec![Box::new(M("r", "/")), Box::new(M("s", "/_quack"))];
+        let app = assemble(&mods, &ctx).unwrap();
+        assert_eq!(status(&app, "/x").await, StatusCode::OK);
+        assert_eq!(status(&app, "/_quack/x").await, StatusCode::OK);
+        let resp = app
+            .clone()
+            .oneshot(Request::get("/_quack/x").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"s@0");
         assert_eq!(status(&app, "/y").await, StatusCode::NOT_FOUND);
     }
 
@@ -433,7 +462,11 @@ mod tests {
                 let mods: Vec<(&str, &str)> =
                     names.iter().map(String::as_str).zip(prefixes.iter().map(String::as_str)).collect();
                 let pair_overlaps = |i: usize, j: usize| {
-                    let (a, b) = (segs(&prefixes[i]), segs(&prefixes[j]));
+                    let (a, b) = (&prefixes[i], &prefixes[j]);
+                    if a == "/" || b == "/" {
+                        return a == b;
+                    }
+                    let (a, b) = (segs(a), segs(b));
                     let n = a.len().min(b.len());
                     a[..n] == b[..n]
                 };

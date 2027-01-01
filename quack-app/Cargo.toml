@@ -47,6 +47,7 @@ quack-mem = { path = "../quack-mem" }
 quack-net = { path = "../quack-net" }
 quack-service = { path = "../quack-service" }
 quack-shim = { path = "../quack-shim" }
+quack-docs = { path = "../quack-docs" }
 quack-static = { path = "../quack-static" }
 quack-stats = { path = "../quack-stats" }
 quack-virtio-net = { path = "../quack-virtio-net", optional = true }
