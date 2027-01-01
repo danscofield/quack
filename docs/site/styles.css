@@ -263,6 +263,7 @@ ul.plain { padding-left: 1.15rem; }
 
 table.bench {
   width: 100%;
+  min-width: 52rem;
   border-collapse: collapse;
   background: var(--paper-2);
   border: 1px solid var(--line);
@@ -277,6 +278,7 @@ table.bench caption {
   color: var(--muted);
   font-size: 0.82rem;
   padding: 8px 0 0;
+  max-width: none;
 }
 
 table.bench th,
@@ -292,11 +294,28 @@ table.bench thead th {
   background: #f7f1e6;
 }
 
-table.bench td:nth-child(n+2),
-table.bench thead th:nth-child(n+2) {
+table.bench thead th.group {
+  text-align: center;
+}
+
+table.bench .num {
   text-align: right;
   font-family: var(--mono);
   font-size: 0.82rem;
+}
+
+table.bench tbody th,
+table.bench thead tr:first-child th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--paper-2);
+  box-shadow: 1px 0 0 var(--line);
+}
+
+table.bench thead tr:first-child th:first-child {
+  z-index: 2;
+  background: #f7f1e6;
 }
 
 footer {
@@ -320,6 +339,5 @@ footer {
   table.bench { font-size: 0.72rem; }
   table.bench th,
   table.bench td { padding: 6px 4px; }
-  table.bench td:nth-child(n+2),
-  table.bench thead th:nth-child(n+2) { font-size: 0.7rem; }
+  table.bench .num { font-size: 0.7rem; }
 }

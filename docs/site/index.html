@@ -102,40 +102,129 @@
     <section id="bench">
       <h2>Benchmark</h2>
       <p>One recorded run on <code>c7g.xlarge</code>: oha over HTTP/3 against the default build. Each cell is one 20&nbsp;s run.</p>
-      <p>The table is the 64-connection cell for each response size. Requests per second are <code>summary.requestsPerSec</code>, shown to two decimal places. p99 is <code>latencyPercentiles.p99</code> in milliseconds, shown to three decimal places. Throughput is <code>summary.sizePerSec</code> converted to Gbit/s. The repository notes do not state a numeric instance maximum. AWS lists <code>c7g.xlarge</code> network bandwidth as up to 12.5&nbsp;Gbps, and the last column is throughput as a percent of that figure. Source files are the recorded 64-connection oha JSON under <code>bench/2026-12-31-c7g-zero-copy/results/</code>.</p>
+      <p>Size is the response body, <code>/site/&lt;size&gt;.bin</code>: 1&nbsp;KiB, 64&nbsp;KiB, or 1&nbsp;MiB (<code>summary.sizePerRequest</code> 1024, 65536, and 1048576 bytes). Connections is oha <code>-c</code>: that many concurrent HTTP/3 connections, kept open for the run. Recorded cells are 1, 16, and 64 connections for each size.</p>
+      <p>Total latency is <code>latencyPercentiles</code>, the time until the response finished. First-byte latency is <code>firstBytePercentiles</code>, the time until the first response byte. They are different measurements. For 1&nbsp;KiB the two are nearly the same. For 1&nbsp;MiB at 64 connections, total p50 is 44.545&nbsp;ms and first-byte p50 is 1.793&nbsp;ms.</p>
+      <p>Requests per second are <code>summary.requestsPerSec</code>, shown to two decimal places. Latencies are in milliseconds, shown to three decimal places. Throughput is <code>summary.sizePerSec</code> converted to Gbit/s, shown to three decimal places. The repository notes do not state a numeric instance maximum. AWS lists <code>c7g.xlarge</code> network bandwidth as up to 12.5&nbsp;Gbps, and the percent column is throughput as a percent of that figure, shown to one decimal place. Source files are the recorded oha JSON under <code>bench/2026-12-31-c7g-zero-copy/results/</code>.</p>
       <div class="table-wrap">
         <table class="bench">
-          <caption>Default build, 64 connections, recorded oha results</caption>
+          <caption>Default build, recorded oha results for 1, 16, and 64 connections. Total latency is time until the response finished. First-byte latency is time until the first response byte.</caption>
           <thead>
             <tr>
-              <th scope="col">Size</th>
-              <th scope="col">Requests/s</th>
-              <th scope="col">p99 (ms)</th>
-              <th scope="col">Gbit/s</th>
-              <th scope="col">% of max</th>
+              <th scope="col" rowspan="2">Size</th>
+              <th class="num" scope="col" rowspan="2">Connections</th>
+              <th class="num" scope="col" rowspan="2">Requests/s</th>
+              <th class="group" scope="colgroup" colspan="2">Total latency (ms)</th>
+              <th class="group" scope="colgroup" colspan="2">Throughput</th>
+              <th class="group" scope="colgroup" colspan="2">First-byte latency (ms)</th>
+            </tr>
+            <tr>
+              <th class="num" scope="col">p50</th>
+              <th class="num" scope="col">p99</th>
+              <th class="num" scope="col">Gbit/s</th>
+              <th class="num" scope="col">% of 12.5 Gbps</th>
+              <th class="num" scope="col">p50</th>
+              <th class="num" scope="col">p99</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">1 KiB</th>
-              <td>37,245.50</td>
-              <td>5.523</td>
-              <td>0.305</td>
-              <td>2.4%</td>
+              <td class="num">1</td>
+              <td class="num">4,059.16</td>
+              <td class="num">0.242</td>
+              <td class="num">0.286</td>
+              <td class="num">0.033</td>
+              <td class="num">0.3%</td>
+              <td class="num">0.242</td>
+              <td class="num">0.286</td>
+            </tr>
+            <tr>
+              <th scope="row">1 KiB</th>
+              <td class="num">16</td>
+              <td class="num">33,673.81</td>
+              <td class="num">0.485</td>
+              <td class="num">0.740</td>
+              <td class="num">0.276</td>
+              <td class="num">2.2%</td>
+              <td class="num">0.484</td>
+              <td class="num">0.740</td>
+            </tr>
+            <tr>
+              <th scope="row">1 KiB</th>
+              <td class="num">64</td>
+              <td class="num">37,245.50</td>
+              <td class="num">1.128</td>
+              <td class="num">5.523</td>
+              <td class="num">0.305</td>
+              <td class="num">2.4%</td>
+              <td class="num">1.128</td>
+              <td class="num">5.523</td>
             </tr>
             <tr>
               <th scope="row">64 KiB</th>
-              <td>16,840.44</td>
-              <td>6.457</td>
-              <td>8.828</td>
-              <td>70.6%</td>
+              <td class="num">1</td>
+              <td class="num">2,383.37</td>
+              <td class="num">0.415</td>
+              <td class="num">0.472</td>
+              <td class="num">1.250</td>
+              <td class="num">10.0%</td>
+              <td class="num">0.363</td>
+              <td class="num">0.443</td>
+            </tr>
+            <tr>
+              <th scope="row">64 KiB</th>
+              <td class="num">16</td>
+              <td class="num">16,097.03</td>
+              <td class="num">0.862</td>
+              <td class="num">1.834</td>
+              <td class="num">8.439</td>
+              <td class="num">67.5%</td>
+              <td class="num">0.752</td>
+              <td class="num">1.738</td>
+            </tr>
+            <tr>
+              <th scope="row">64 KiB</th>
+              <td class="num">64</td>
+              <td class="num">16,840.44</td>
+              <td class="num">3.704</td>
+              <td class="num">6.457</td>
+              <td class="num">8.828</td>
+              <td class="num">70.6%</td>
+              <td class="num">3.595</td>
+              <td class="num">6.304</td>
             </tr>
             <tr>
               <th scope="row">1 MiB</th>
-              <td>1,347.99</td>
-              <td>99.362</td>
-              <td>11.281</td>
-              <td>90.2%</td>
+              <td class="num">1</td>
+              <td class="num">499.43</td>
+              <td class="num">1.944</td>
+              <td class="num">2.539</td>
+              <td class="num">4.189</td>
+              <td class="num">33.5%</td>
+              <td class="num">0.391</td>
+              <td class="num">1.630</td>
+            </tr>
+            <tr>
+              <th scope="row">1 MiB</th>
+              <td class="num">16</td>
+              <td class="num">1,364.32</td>
+              <td class="num">10.566</td>
+              <td class="num">29.049</td>
+              <td class="num">11.438</td>
+              <td class="num">91.5%</td>
+              <td class="num">0.944</td>
+              <td class="num">2.823</td>
+            </tr>
+            <tr>
+              <th scope="row">1 MiB</th>
+              <td class="num">64</td>
+              <td class="num">1,347.99</td>
+              <td class="num">44.545</td>
+              <td class="num">99.362</td>
+              <td class="num">11.281</td>
+              <td class="num">90.2%</td>
+              <td class="num">1.793</td>
+              <td class="num">3.346</td>
             </tr>
           </tbody>
         </table>
