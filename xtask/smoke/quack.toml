@@ -17,7 +17,7 @@ dir = "site"
 [log]
 lines_per_second = 200
 
-# The root `/` may only be used by a single module, so static content lives under `/site`.
+# Smoke content stays under `/site` so this test keeps its existing request paths.
 [[module]]
 name = "static"
 crate = "quack-static"

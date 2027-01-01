@@ -2,7 +2,7 @@
 
 QUACK (QUIC Unikernel Application) is a Rust unikernel that boots directly on AWS Graviton (aarch64, Nitro) EC2 instances and serves HTTP/3, with optional HTTP/1.1 and HTTP/2 over TCP. There is no operating system, filesystem, or user/kernel split: one image holds the kernel runtime, an ENA network driver, an IPv4 UDP and TCP stack, a QUIC and HTTP/3 server, an optional TLS server for HTTP/1.1 and HTTP/2, and the web service modules linked in at build time.
 
-Services are ordinary [axum](https://github.com/tokio-rs/axum) routers running on [tokio](https://tokio.rs). QUIC and HTTP/3 come from [quiche](https://github.com/cloudflare/quiche), and the network stack is [smoltcp](https://github.com/smoltcp-rs/smoltcp). The prototype ships a static content module (files embedded in the image and served from memory) and a counters module.
+Services are ordinary [axum](https://github.com/tokio-rs/axum) routers running on [tokio](https://tokio.rs). QUIC and HTTP/3 come from [quiche](https://github.com/cloudflare/quiche), and the network stack is [smoltcp](https://github.com/smoltcp-rs/smoltcp). The default image serves the documentation site at `/` and mounts the counters module at `/_quack`. The static content module remains available for other configs; it embeds a content directory in the image and serves those files from memory.
 
 ## Status
 
@@ -11,8 +11,7 @@ Prototype. It boots on `t4g` and `c7g` instances, gets an address over DHCP, and
 Known limits:
 
 - IPv4 only. TCP, with HTTP/1.1 and HTTP/2 over TLS, is opt-in through the `[tcp]` section. There is no cleartext HTTP, `h2c`, or port-80 redirect.
-- The ENA low-latency queue (LLQ) path is implemented but has not run on hardware yet. `t4g` instances do not offer LLQ, so transmit uses host-memory queues.
-- Not benchmarked yet.
+- The ENA low-latency queue (LLQ) transmit path has run on c7g hardware, including the recorded c7g.xlarge benchmark where each console shows tx LLQ. The user reports that the path has run many times. `t4g` instances do not offer LLQ, so those instances transmit with host-memory queues.
 
 ## How it works
 
@@ -24,7 +23,7 @@ UEFI firmware
             ├─ quack-net     smoltcp: Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP
             ├─ quack-http3   quiche QUIC server and HTTP/3 to axum bridge
             ├─ quack-https   TLS over TCP: HTTP/1.1 and HTTP/2 to axum, Alt-Svc (optional)
-            └─ modules       axum routers (quack-static, quack-stats, ...)
+            └─ modules       axum routers (quack-docs, quack-static, quack-stats, ...)
 ```
 
 - The kernel and application are one statically linked `aarch64-unknown-linux-musl` program. Syscalls go to `quack-shim` instead of a kernel, so `std`, tokio, and BoringSSL (used by quiche) work unchanged.
@@ -50,6 +49,7 @@ The design and requirements are in [`.kiro/specs/quack-unikernel`](.kiro/specs/q
 | `quack-https` | TCP server: TLS (BoringSSL), HTTP/1.1 and HTTP/2 to axum through hyper, and the `Alt-Svc` header |
 | `quack-service` | `ServiceModule` trait, `ModuleContext`, and mount validation |
 | `quack-static` | Static content module |
+| `quack-docs` | Example module that serves the documentation site in `docs/site` |
 | `quack-stats` | Counters module (`/_quack/stats`) |
 | `quack-counters` | Named atomic counter registry |
 | `quack-log` | Leveled, rate-limited logger |
@@ -70,15 +70,15 @@ The design and requirements are in [`.kiro/specs/quack-unikernel`](.kiro/specs/q
 
 ```sh
 . scripts/cross-env.sh            # only on hosts without an aarch64 musl toolchain
-cargo xtask build --config xtask/smoke/quack.toml
+cargo xtask build
 cargo xtask package
 ```
 
-`build` validates the config and the module mounts, embeds the content directory and TLS credentials, builds the kernel, embeds it in the UEFI stub, and writes `target/quack/BOOTAA64.EFI`. It also prints a size report. `package` wraps that file in a GPT disk image with an EFI System Partition: `target/quack/quack.img`.
+`build` validates the config and the module mounts, embeds the content directory and TLS credentials, builds the kernel, embeds it in the UEFI stub, and writes `target/quack/BOOTAA64.EFI`. It also prints a size report. `package` wraps that file in a GPT disk image with an EFI System Partition: `target/quack/quack.img`. When `--config` is omitted, `build` reads the root `quack.toml`.
 
 Builds are reproducible. Directory walks are sorted, timestamps are fixed through `SOURCE_DATE_EPOCH`, paths are remapped, and the GPT and FAT writer is deterministic.
 
-`xtask/smoke/quack.toml` is the example config. It listens on UDP 8443 and, with `[tcp]` enabled, TCP 8443. It serves its `site/` directory under `/site`. Write your own `quack.toml` for anything else (see [Configuration](#configuration)).
+The default config listens on UDP 443 and, with `[tcp]` enabled, TCP 443. It mounts `quack-docs` at `/`, so `GET /` returns the documentation site's `index.html`, and `/styles.css` and `/app.js` return those files. It also mounts `quack-stats` at `/_quack`. `xtask/smoke/quack.toml` is the QEMU smoke config: it listens on 8443 and serves its `site/` directory under `/site`. Pass `--config` to use that file or your own `quack.toml` (see [Configuration](#configuration)).
 
 ## Run locally in QEMU
 
@@ -127,7 +127,7 @@ aws ec2 get-console-output --instance-id i-... --latest --output text
 
 ## Configuration
 
-`cargo xtask build --config <file>` reads a `quack.toml`:
+`cargo xtask build` reads the root `quack.toml`. `cargo xtask build --config <file>` reads another file. The default config is:
 
 ```toml
 [server]
@@ -137,32 +137,20 @@ idle_timeout_secs = 30
 retry = true               # QUIC Retry (address validation); default false
 
 [tls]
-cert = "certs/server.pem"  # PEM certificate chain
-key = "certs/server.key"   # PEM private key
-# or, for development only:
-# dev_self_signed = true
+dev_self_signed = true     # development only; or set cert and key to PEM files
 
 [tcp]                      # optional; without it, no TCP port is opened
 enabled = true             # default false
-port = 443                 # default: server.port
-max_connections = 1024     # default; split evenly across cores
-backlog = 16               # default; pending handshakes per core (1 to 256)
-rx_buffer_bytes = 65536    # default; per connection (4096 to 1048576)
-tx_buffer_bytes = 65536    # default; per connection (4096 to 1048576)
-handshake_timeout_secs = 10  # default; TLS handshake limit (1 to 300)
-idle_timeout_secs = 30     # default: server.idle_timeout_secs
-alt_svc = true             # default; add the Alt-Svc header to TCP responses
-alt_svc_max_age_secs = 86400  # default; the `ma` value
 
 [content]
-dir = "site/"              # embedded into the image; relative to the config file
+dir = "docs/site"          # embedded into the image; relative to the config file
 
 [log]
 lines_per_second = 200     # console rate limit for non-error lines
 
 [[module]]
-name = "static"
-crate = "quack-static"
+name = "docs"
+crate = "quack-docs"
 mount = "/"
 
 [[module]]
@@ -171,7 +159,15 @@ crate = "quack-stats"
 mount = "/_quack"
 ```
 
-Errors name the offending field, for example `tcp.backlog`. Module mounts must not overlap.
+Errors name the offending field, for example `tcp.backlog`. Module mounts must not overlap. The root `/` may sit beside a more specific mount such as `/_quack`; two modules may not share `/`, and `/site` still overlaps `/site/stats`.
+
+The other `[tcp]` fields keep their documented defaults: `port` is `server.port`, `max_connections` is 1024, `backlog` is 16, `rx_buffer_bytes` and `tx_buffer_bytes` are 65536, `handshake_timeout_secs` is 10, `idle_timeout_secs` is `server.idle_timeout_secs`, `alt_svc` is true, and `alt_svc_max_age_secs` is 86400. A PEM certificate chain and key look like this:
+
+```toml
+[tls]
+cert = "certs/server.pem"  # PEM certificate chain
+key = "certs/server.key"   # PEM private key
+```
 
 ### TCP, HTTP/1.1, HTTP/2, and Alt-Svc
 

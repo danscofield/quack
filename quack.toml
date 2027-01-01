@@ -1,0 +1,31 @@
+# Default configuration for `cargo xtask build` when `--config` is omitted.
+# Serves the documentation site at `/` and the counters module at `/_quack`.
+[server]
+port = 443
+max_connections = 10000
+idle_timeout_secs = 30
+retry = true
+
+[tls]
+# Development only. Replace with `cert` and `key` for a real deployment.
+dev_self_signed = true
+
+[tcp]
+enabled = true
+
+[content]
+# Required by the build. The default image serves `docs/site` through `quack-docs`.
+dir = "docs/site"
+
+[log]
+lines_per_second = 200
+
+[[module]]
+name = "docs"
+crate = "quack-docs"
+mount = "/"
+
+[[module]]
+name = "stats"
+crate = "quack-stats"
+mount = "/_quack"
