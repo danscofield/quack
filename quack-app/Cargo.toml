@@ -23,6 +23,8 @@ bench = false
 [features]
 # Boot over the dev-only virtio-net backend instead of ENA (QEMU smoke test).
 qemu = ["dep:quack-virtio-net", "quack-virtio-net/qemu"]
+# Compare the same QUIC server with all UDP packets routed through smoltcp.
+buffered-quic = []
 # Debug-only fault triggers in the kernel (see `quack_kernel::inject`).
 fault-inject = ["quack-kernel/fault-inject"]
 # Debug-only: ENA bring-up probe matrix (see `quack_ena` feature `ena-probe`).

@@ -3,7 +3,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use crate::{NetDevice, TxFull};
+use crate::{NetDevice, Receive, TxFull};
 
 /// A device whose receive queue is filled by the test and whose transmitted frames are
 /// recorded.
@@ -61,22 +61,30 @@ impl NetDevice for MemDevice {
         self.mtu
     }
 
-    fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull> {
+    fn try_send_variable(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> Result<(), TxFull> {
         if self.tx_capacity.is_some_and(|c| self.tx.len() >= c) {
             return Err(TxFull);
         }
-        self.tx.push(frame.to_vec());
+        // Model a reused slot: packet builders cannot rely on zeroed storage.
+        let mut frame = alloc::vec![0xa5; len];
+        let used = fill(&mut frame);
+        if (1..=len).contains(&used) {
+            frame.truncate(used);
+            self.tx.push(frame);
+        }
         Ok(())
     }
 
-    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
+    fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
         let mut n = 0;
         while n < budget {
-            let Some(frame) = self.rx.pop_front() else {
+            let Some(mut frame) = self.rx.pop_front() else {
                 break;
             };
-            sink(&frame);
             n += 1;
+            if !sink(&mut frame, &mut |len, fill| self.try_send_with(len, fill)) {
+                break;
+            }
         }
         n
     }

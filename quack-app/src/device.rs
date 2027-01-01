@@ -5,7 +5,7 @@ use alloc::string::String;
 use core::fmt::Write as _;
 use quack_ena::EnaCounters;
 use quack_kernel::nic::{EnaQueueNic, target::TargetHal};
-use quack_net::{NetDevice, TxFull};
+use quack_net::{NetDevice, Receive, TxFull};
 
 /// A [`NetDevice`] that can report driver counters.
 pub trait AppNic: NetDevice {
@@ -74,8 +74,14 @@ impl NetDevice for CoreNic {
     fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull> {
         self.0.try_send(frame)
     }
-    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
-        self.0.poll_rx(budget, sink)
+    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+        self.0.try_send_with(len, fill)
+    }
+    fn try_send_variable(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8]) -> usize) -> Result<(), TxFull> {
+        self.0.try_send_variable(len, fill)
+    }
+    fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize {
+        self.0.poll_rx_with_tx(budget, sink)
     }
     fn irq_capable(&self) -> bool {
         self.0.irq_capable()

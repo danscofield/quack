@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 
+mod direct;
 #[cfg(any(test, feature = "mock"))]
 pub mod mem;
 #[cfg(any(test, feature = "mock"))]
@@ -18,6 +19,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::rc::Rc;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -26,7 +28,9 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use core::task::{Poll, Waker};
 use core::time::Duration as CoreDuration;
 
-use smoltcp::iface::{Config, Interface, PollResult as IfacePollResult, SocketHandle, SocketSet};
+use smoltcp::iface::{
+    Config, Interface, PollIngressSingleResult, PollResult as IfacePollResult, SocketHandle, SocketSet,
+};
 use smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::wire::{
@@ -53,6 +57,12 @@ const UDP_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TxFull;
 
+/// Object-safe access to a TX slot. Same contract as [`NetDevice::try_send_with`].
+pub type Transmit<'a> = dyn FnMut(usize, &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> + 'a;
+/// A borrowed RX frame and the disjoint TX queue for synchronous replies.
+/// Return false to stop after this frame, leaving subsequent frames on the device.
+pub type Receive<'a> = dyn FnMut(&mut [u8], &mut Transmit<'_>) -> bool + 'a;
+
 /// A layer 2 device the stack runs over.
 pub trait NetDevice {
     /// The hardware address of the device.
@@ -63,9 +73,40 @@ pub trait NetDevice {
     ///
     /// # Errors
     /// Returns [`TxFull`] when the frame cannot be queued yet.
-    fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull>;
-    /// Pass up to `budget` received frames to `sink` and return how many were passed.
-    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize;
+    fn try_send(&mut self, frame: &[u8]) -> Result<(), TxFull> {
+        self.try_send_with(frame.len(), &mut |out| out.copy_from_slice(frame))
+    }
+    /// Call `fill` exactly once with a reserved frame, then submit it. The caller
+    /// must initialize all `len` bytes; the storage may contain a previous packet.
+    ///
+    /// # Errors
+    /// Returns [`TxFull`] without calling `fill` if no slot is available.
+    fn try_send_with(&mut self, len: usize, fill: &mut dyn FnMut(&mut [u8])) -> Result<(), TxFull> {
+        self.try_send_variable(len, &mut |out| {
+            fill(out);
+            len
+        })
+    }
+    /// Reserve `max_len` bytes and submit only the prefix returned by `fill`.
+    /// Returning zero or more than `max_len` cancels the reservation. `Ok`
+    /// means `fill` ran exactly once, including when it cancelled.
+    ///
+    /// # Errors
+    /// Returns [`TxFull`] without calling `fill` if unavailable.
+    fn try_send_variable(
+        &mut self,
+        max_len: usize,
+        fill: &mut dyn FnMut(&mut [u8]) -> usize,
+    ) -> Result<(), TxFull>;
+    /// Process up to `budget` completions. The frame is valid until `sink` returns.
+    fn poll_rx_with_tx(&mut self, budget: usize, sink: &mut Receive<'_>) -> usize;
+    /// Receive without sending immediate replies.
+    fn poll_rx(&mut self, budget: usize, sink: &mut dyn FnMut(&[u8])) -> usize {
+        self.poll_rx_with_tx(budget, &mut |frame, _| {
+            sink(frame);
+            true
+        })
+    }
     /// Whether the device raises an interrupt when frames arrive. False by default.
     fn irq_capable(&self) -> bool {
         false
@@ -91,7 +132,7 @@ pub fn dhcp_backoff(attempt: u32) -> CoreDuration {
 pub struct NetCounters {
     /// Frames pulled from the device.
     pub rx_frames: u64,
-    /// Frames handed to smoltcp.
+    /// Frames handed to smoltcp or the direct UDP receiver.
     pub rx_accepted: u64,
     /// Valid frames not addressed to this stack (MAC, IP, or protocol filtering).
     pub rx_filtered: u64,
@@ -107,6 +148,30 @@ pub struct NetCounters {
     pub tx_frames: u64,
     /// Times the device reported [`TxFull`] and the frame was held back.
     pub tx_stalled: u64,
+    /// UDP datagrams consumed directly in an RX slot (subset of `rx_accepted`).
+    pub udp_rx_direct: u64,
+    /// UDP datagrams generated directly in a TX slot (subset of `tx_frames`).
+    pub udp_tx_direct: u64,
+    /// UDP payload bytes consumed directly in an RX slot. The stack copies none of them.
+    pub udp_rx_direct_bytes: u64,
+    /// UDP payload bytes generated directly in a TX slot. The stack copies none of them.
+    pub udp_tx_direct_bytes: u64,
+    /// UDP payload bytes received through a smoltcp socket. Each is copied twice: from the
+    /// frame into the socket buffer, then into the caller's buffer.
+    pub udp_rx_buffered_bytes: u64,
+    /// UDP payload bytes sent through a smoltcp socket. Each is copied twice: from the caller's
+    /// buffer into the socket buffer, then into the frame.
+    pub udp_tx_buffered_bytes: u64,
+}
+
+/// UDP payload length of an accepted IPv4 UDP frame, from the UDP length field (frames may
+/// carry Ethernet padding). Zero when the header does not fit.
+fn udp_payload_len(frame: &[u8]) -> u64 {
+    let ihl = frame.get(14).map_or(0, |b| usize::from(b & 0xf) * 4);
+    let at = 14 + ihl + 4;
+    frame
+        .get(at..at + 2)
+        .map_or(0, |b| u64::from(u16::from_be_bytes([b[0], b[1]]).saturating_sub(8)))
 }
 
 impl NetCounters {
@@ -175,7 +240,7 @@ pub enum SendError {
 }
 
 type LogSink = Box<dyn FnMut(&str)>;
-/// Receives a copy of every accepted ARP reply (see [`NetStack::set_arp_reply_tap`]).
+/// Borrows each accepted ARP reply (see [`NetStack::set_arp_reply_tap`]).
 type ArpTap = Box<dyn FnMut(&[u8])>;
 /// Wakers of the tasks waiting on one socket.
 #[derive(Debug, Default)]
@@ -192,8 +257,9 @@ pub struct NetStack<D: NetDevice> {
     iface: Interface,
     sockets: SocketSet<'static>,
     dhcp: Option<SocketHandle>,
-    rx_queue: VecDeque<Vec<u8>>,
-    pending_tx: Option<Vec<u8>>,
+    direct: Option<direct::Direct>,
+    forwarded_arp: VecDeque<Arc<[u8]>>,
+    pending_tx: Vec<u8>,
     counters: NetCounters,
     lease: Option<Lease>,
     dhcp_attempt: u32,
@@ -225,17 +291,16 @@ impl<D: NetDevice> NetStack<D> {
     pub fn new(mut device: D, now: Instant, random_seed: u64) -> Self {
         let mac = EthernetAddress(device.mac());
         let mtu = device.mtu();
-        let mut rx_queue = VecDeque::new();
-        let mut pending_tx = None;
+        let mut pending_tx = Vec::new();
         let mut counters = NetCounters::default();
         let iface = {
-            let mut phy = Phy::new(
-                &mut device,
-                &mut rx_queue,
-                &mut pending_tx,
-                &mut counters,
+            let mut phy = Phy {
+                rx: None,
+                tx: &mut |len, fill| device.try_send_with(len, fill),
+                pending: &mut pending_tx,
+                counters: &mut counters,
                 mtu,
-            );
+            };
             let mut config = Config::new(HardwareAddress::Ethernet(mac));
             config.random_seed = random_seed;
             Interface::new(config, &mut phy, now)
@@ -253,7 +318,8 @@ impl<D: NetDevice> NetStack<D> {
             iface,
             sockets,
             dhcp: Some(dhcp),
-            rx_queue,
+            direct: None,
+            forwarded_arp: VecDeque::new(),
             pending_tx,
             counters,
             lease: None,
@@ -273,11 +339,11 @@ impl<D: NetDevice> NetStack<D> {
         self.log = Some(Box::new(sink));
     }
 
-    /// Receive a copy of every ARP reply this stack accepts from its device.
+    /// Borrow every ARP reply this stack accepts from its device.
     ///
     /// With one stack per receive queue, the device delivers an ARP reply (which has no IP
     /// header to hash for RSS) to one queue only, so only that stack would learn the
-    /// neighbor. Forward the copy to the other stacks with [`inject_arp`](Self::inject_arp).
+    /// neighbor. Make one owned copy and forward it with [`Self::inject_shared_arp`].
     pub fn set_arp_reply_tap(&mut self, tap: impl FnMut(&[u8]) + 'static) {
         self.arp_tap = Some(Box::new(tap));
     }
@@ -286,16 +352,26 @@ impl<D: NetDevice> NetStack<D> {
     /// learns the neighbor too. Frames that are not ARP replies for our address are ignored.
     /// Returns whether the frame was queued.
     pub fn inject_arp(&mut self, frame: &[u8]) -> bool {
-        if !is_arp_reply(frame) {
+        if !self.accept_arp(frame) {
             return false;
         }
-        match classify(frame, self.mac, self.cidr(), self.mtu) {
-            Verdict::Accept => {
-                self.rx_queue.push_back(frame.to_vec());
-                true
-            }
-            _ => false,
+        self.forwarded_arp.push_back(Arc::from(frame));
+        true
+    }
+
+    /// Queue the same immutable forwarded reply on multiple cores without
+    /// duplicating the bytes on each core.
+    pub fn inject_shared_arp(&mut self, frame: Arc<[u8]>) -> bool {
+        if !self.accept_arp(&frame) {
+            return false;
         }
+        self.forwarded_arp.push_back(frame);
+        true
+    }
+
+    fn accept_arp(&self, frame: &[u8]) -> bool {
+        is_arp_reply(frame)
+            && matches!(classify(frame, self.mac, self.cidr(), self.mtu), Verdict::Accept)
     }
 
     /// Configure a static address and stop DHCP.
@@ -373,6 +449,9 @@ impl<D: NetDevice> NetStack<D> {
 
     /// Close and remove a UDP socket. A handle that is already closed is ignored.
     pub fn udp_close(&mut self, handle: UdpSocketHandle) {
+        if self.direct.as_ref().is_some_and(|d| d.handle == handle) {
+            self.direct = None;
+        }
         if self.udp_mut(handle).is_some() {
             self.sockets.remove(handle.0);
         }
@@ -400,7 +479,11 @@ impl<D: NetDevice> NetStack<D> {
         buf: &mut [u8],
     ) -> Result<(usize, SocketAddrV4), RecvError> {
         let socket = self.udp_mut(handle).ok_or(RecvError::BadHandle)?;
-        match socket.recv_slice(buf) {
+        let got = socket.recv_slice(buf);
+        if let Ok((n, _)) = &got {
+            self.counters.udp_rx_buffered_bytes += *n as u64;
+        }
+        match got {
             Ok((n, meta)) => match meta.endpoint.addr {
                 IpAddress::Ipv4(a) => Ok((n, SocketAddrV4::new(a, meta.endpoint.port))),
             },
@@ -424,16 +507,21 @@ impl<D: NetDevice> NetStack<D> {
         socket.send_slice(buf, endpoint).map_err(|e| match e {
             udp::SendError::BufferFull => SendError::BufferFull,
             udp::SendError::Unaddressable => SendError::Unaddressable,
-        })
+        })?;
+        self.counters.udp_tx_buffered_bytes += buf.len() as u64;
+        Ok(())
     }
 
     /// Whether a frame is held back because the device reported [`TxFull`].
     pub fn tx_blocked(&self) -> bool {
-        self.pending_tx.is_some()
+        !self.pending_tx.is_empty()
     }
 
     /// Run the stack: receive frames, process sockets, transmit, and advance DHCP.
     pub fn poll(&mut self, now: Instant) -> PollResult {
+        if let Some(d) = &mut self.direct {
+            d.now = now;
+        }
         let mut result = PollResult {
             next_deadline: None,
             sockets_changed: false,
@@ -441,22 +529,37 @@ impl<D: NetDevice> NetStack<D> {
         };
         self.dhcp_retry_step(now);
         loop {
-            let pulled = self.pull_rx();
-            let r = {
-                let mut phy = Phy::new(
-                    &mut self.device,
-                    &mut self.rx_queue,
-                    &mut self.pending_tx,
-                    &mut self.counters,
-                    self.mtu,
-                );
-                self.iface.poll(now, &mut phy, &mut self.sockets)
+            if self.tx_blocked() {
+                if self.device.try_send(&self.pending_tx).is_err() {
+                    break;
+                }
+                self.pending_tx.clear();
+                self.counters.tx_frames += 1;
+            }
+            self.iface.poll_maintenance(now);
+            let direct_before = self.counters.udp_rx_direct;
+            let pulled = self.pull_rx(now, &mut result);
+            let mut phy = Phy {
+                rx: None,
+                tx: &mut |len, fill| self.device.try_send_with(len, fill),
+                pending: &mut self.pending_tx,
+                counters: &mut self.counters,
+                mtu: self.mtu,
             };
-            if r == IfacePollResult::SocketStateChanged {
+            while phy.pending.is_empty()
+                && self.iface.poll_egress(now, &mut phy, &mut self.sockets)
+                    == IfacePollResult::SocketStateChanged
+            {
                 result.sockets_changed = true;
             }
             if self.process_dhcp_events(now) {
                 result.address_changed = true;
+            }
+            // Let the woken transport service its batch before pulling more.
+            // Otherwise sustained traffic can starve it and fill the UDP queue.
+            if self.counters.udp_rx_direct != direct_before {
+                result.sockets_changed = true;
+                break;
             }
             if pulled == 0 {
                 break;
@@ -554,27 +657,47 @@ impl<D: NetDevice> NetStack<D> {
             .retain(|(_, w)| w.rx.is_some() || w.tx.is_some() || w.accept.is_some());
     }
 
-    fn pull_rx(&mut self) -> usize {
-        let budget = RX_BUDGET.saturating_sub(self.rx_queue.len());
-        if budget == 0 {
-            return 0;
-        }
+    fn pull_rx(&mut self, now: Instant, result: &mut PollResult) -> usize {
         let cidr = self.cidr();
         let (mac, mtu) = (self.mac, self.mtu);
-        let counters = &mut self.counters;
-        let queue = &mut self.rx_queue;
+        let (iface, sockets) = (&mut self.iface, &mut self.sockets);
+        let (counters, pending) = (&mut self.counters, &mut self.pending_tx);
+        let mut ingress = |frame: &[u8], tx: &mut Transmit<'_>, counters: &mut NetCounters| {
+            let mut phy = Phy { rx: Some(frame), tx, pending, counters, mtu };
+            result.sockets_changed |= iface.poll_ingress_single(now, &mut phy, sockets)
+                == PollIngressSingleResult::SocketStateChanged;
+            pending.is_empty()
+        };
+        // Forwarded replies were already classified by inject_arp. They are
+        // the only frames that need to outlive a device callback.
+        let direct = &mut self.direct;
+        while let Some(frame) = self.forwarded_arp.pop_front() {
+            if let (Some(d), Some(c)) = (direct.as_mut(), cidr) {
+                d.learn_arp(&frame, c);
+            }
+            if !ingress(&frame, &mut |len, fill| self.device.try_send_with(len, fill), counters) {
+                return 0;
+            }
+        }
         let tap = &mut self.arp_tap;
-        self.device.poll_rx(budget, &mut |frame| {
+        self.device.poll_rx_with_tx(RX_BUDGET, &mut |frame, tx| {
             counters.rx_frames += 1;
             match classify(frame, mac, cidr, mtu) {
                 Verdict::Accept => {
                     counters.rx_accepted += 1;
+                    if let (Some(d), Some(c)) = (direct.as_mut(), cidr)
+                        && d.receive(frame, mac, c)
+                    {
+                        counters.udp_rx_direct += 1;
+                        counters.udp_rx_direct_bytes += udp_payload_len(frame);
+                        return true;
+                    }
                     if let Some(tap) = tap.as_mut()
                         && is_arp_reply(frame)
                     {
                         tap(frame);
                     }
-                    queue.push_back(frame.to_vec());
+                    return ingress(frame, tx, counters);
                 }
                 Verdict::Filtered => counters.rx_filtered += 1,
                 Verdict::Malformed => counters.rx_dropped_net += 1,
@@ -582,6 +705,7 @@ impl<D: NetDevice> NetStack<D> {
                 Verdict::Fragment => counters.rx_dropped_fragment += 1,
                 Verdict::TcpChecksum => counters.rx_dropped_tcp += 1,
             }
+            true
         })
     }
 
@@ -663,6 +787,9 @@ impl<D: NetDevice> NetStack<D> {
             Some(Event::Deconfigured) if self.lease.is_none() => false,
             Some(Event::Deconfigured) => {
                 let had = self.lease.take().is_some();
+                if let Some(d) = &mut self.direct {
+                    d.clear_neighbors();
+                }
                 self.iface.update_ip_addrs(|addrs| addrs.clear());
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.dhcp_attempt = 0;
@@ -674,6 +801,9 @@ impl<D: NetDevice> NetStack<D> {
     }
 
     fn install_address(&mut self, address: Ipv4Cidr, router: Option<Ipv4Addr>) {
+        if let Some(d) = &mut self.direct {
+            d.clear_neighbors();
+        }
         self.iface.update_ip_addrs(|addrs| {
             addrs.clear();
             // Capacity is at least one, so the push cannot fail on an empty list.
@@ -859,7 +989,7 @@ fn classify_ipv4(bytes: &[u8], cidr: Option<Ipv4Cidr>, mtu: usize) -> Verdict {
     let Ok(ip) = Ipv4Packet::new_checked(bytes) else {
         return Verdict::Malformed;
     };
-    if !ip.verify_checksum() {
+    if ip.version() != 4 || !ip.verify_checksum() {
         return Verdict::Malformed;
     }
     if usize::from(ip.total_len()) > mtu {
@@ -912,108 +1042,76 @@ fn classify_ipv4(bytes: &[u8], cidr: Option<Ipv4Cidr>, mtu: usize) -> Verdict {
     }
 }
 
-/// Adapter from [`NetDevice`] to smoltcp's `Device`. Received frames come from a queue filled
-/// by [`NetStack::pull_rx`]. A frame the device refuses with [`TxFull`] is kept in `pending`
-/// and `transmit` returns `None` until it has been sent, so nothing is lost.
-struct Phy<'a, D: NetDevice> {
-    device: &'a mut D,
-    rx: &'a mut VecDeque<Vec<u8>>,
-    pending: &'a mut Option<Vec<u8>>,
+/// One borrowed frame for ingress, or none for egress. No RX token can
+/// escape the callback which owns the completed device buffer.
+struct Phy<'a, 'tx> {
+    rx: Option<&'a [u8]>,
+    tx: &'a mut Transmit<'tx>,
+    pending: &'a mut Vec<u8>,
     counters: &'a mut NetCounters,
     mtu: usize,
 }
 
-impl<'a, D: NetDevice> Phy<'a, D> {
-    fn new(
-        device: &'a mut D,
-        rx: &'a mut VecDeque<Vec<u8>>,
-        pending: &'a mut Option<Vec<u8>>,
-        counters: &'a mut NetCounters,
-        mtu: usize,
-    ) -> Self {
-        Self {
-            device,
-            rx,
-            pending,
-            counters,
-            mtu,
-        }
-    }
+struct RxTok<'a>(&'a [u8]);
 
-    /// Retry the held frame. Returns true when nothing is held afterwards.
-    fn flush_pending(&mut self) -> bool {
-        let Some(frame) = self.pending.take() else {
-            return true;
-        };
-        if self.device.try_send(&frame).is_ok() {
-            self.counters.tx_frames += 1;
-            true
-        } else {
-            *self.pending = Some(frame);
-            false
-        }
-    }
-}
-
-struct RxTok(Vec<u8>);
-
-impl phy::RxToken for RxTok {
+impl phy::RxToken for RxTok<'_> {
     fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
-        f(&self.0)
+        f(self.0)
     }
 }
 
-struct TxTok<'a, D: NetDevice> {
-    device: &'a mut D,
-    pending: &'a mut Option<Vec<u8>>,
+struct TxTok<'a, 'tx> {
+    tx: &'a mut Transmit<'tx>,
+    pending: &'a mut Vec<u8>,
     counters: &'a mut NetCounters,
 }
 
-impl<D: NetDevice> phy::TxToken for TxTok<'_, D> {
+impl phy::TxToken for TxTok<'_, '_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
-        let mut buf = vec![0; len];
-        let r = f(&mut buf);
-        if self.device.try_send(&buf).is_ok() {
+        // smoltcp requires the FnOnce result even when the ring is full.
+        // Keep one reusable overflow frame only for this backpressure case.
+        let mut build = Some(f);
+        let mut result = None;
+        let sent = (self.tx)(len, &mut |buf| {
+            // Some control headers (e.g. ICMP destination unreachable) leave
+            // reserved bytes untouched. Never transmit a previous slot's data.
+            // Ethernet + IPv4 (no options on TX) + largest TCP header.
+            let header = buf.len().min(ETHERNET_HEADER_LEN + 20 + 60);
+            buf[..header].fill(0);
+            result = Some(build.take().expect("TX slot filled twice")(buf));
+        });
+        if sent.is_ok() {
             self.counters.tx_frames += 1;
+            result.expect("TX slot not filled")
         } else {
             self.counters.tx_stalled += 1;
-            *self.pending = Some(buf);
+            self.pending.resize(len, 0);
+            build.expect("TX slot filled on failure")(self.pending)
         }
-        r
     }
 }
 
-impl<D: NetDevice> Device for Phy<'_, D> {
+impl<'tx> Device for Phy<'_, 'tx> {
     type RxToken<'t>
-        = RxTok
+        = RxTok<'t>
     where
         Self: 't;
     type TxToken<'t>
-        = TxTok<'t, D>
+        = TxTok<'t, 'tx>
     where
         Self: 't;
 
-    fn receive(&mut self, _timestamp: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
-        if !self.flush_pending() {
-            return None;
-        }
-        let frame = self.rx.pop_front()?;
-        Some((
-            RxTok(frame),
-            TxTok {
-                device: &mut *self.device,
-                pending: &mut *self.pending,
-                counters: &mut *self.counters,
-            },
-        ))
+    fn receive(&mut self, timestamp: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+        let frame = self.rx.take()?;
+        Some((RxTok(frame), self.transmit(timestamp)?))
     }
 
     fn transmit(&mut self, _timestamp: Instant) -> Option<Self::TxToken<'_>> {
-        if !self.flush_pending() {
+        if !self.pending.is_empty() {
             return None;
         }
         Some(TxTok {
-            device: &mut *self.device,
+            tx: self.tx,
             pending: &mut *self.pending,
             counters: &mut *self.counters,
         })
@@ -1023,6 +1121,12 @@ impl<D: NetDevice> Device for Phy<'_, D> {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ethernet;
         caps.max_transmission_unit = self.mtu + ETHERNET_HEADER_LEN;
+        // classify_ipv4 validates these before issuing an RxTok. Keep TX
+        // checksums enabled; this does not depend on hardware offload.
+        caps.checksum.ipv4 = phy::Checksum::Tx;
+        caps.checksum.udp = phy::Checksum::Tx;
+        caps.checksum.tcp = phy::Checksum::Tx;
+        caps.checksum.icmpv4 = phy::Checksum::Tx;
         caps
     }
 }

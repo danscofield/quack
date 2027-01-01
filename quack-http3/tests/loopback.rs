@@ -267,7 +267,9 @@ impl Client {
 // ------------------------------------------------------------------ harness
 
 fn router() -> Router {
-    Router::new().route("/hello", get(|| async { HELLO }))
+    Router::new()
+        .route("/hello", get(|| async { HELLO }))
+        .route("/echo", axum::routing::post(|body: bytes::Bytes| async move { body }))
 }
 
 struct Env {
@@ -318,6 +320,64 @@ where
 
 // -------------------------------------------------------------------- tests
 
+/// Drive the actual UDP socket and the QUIC server across two smoltcp stacks.
+/// The client-side adapter bridges the existing quiche harness to the wire.
+#[tokio::test(flavor = "current_thread")]
+async fn direct_and_buffered_udp_serve_the_same_http3_requests() {
+    use quack_net::{UdpSocket, link::{ADDR_A, Link}};
+    use std::net::SocketAddrV4;
+
+    for direct in [false, true] {
+        let (log, _) = logger();
+        let mut server = QuicServer::new(
+            config(Duration::from_secs(5), true), Some(&credentials()), &mut String::new(),
+            &mut Rng(0), &StatsRegistry::new(), log,
+        ).unwrap();
+        server.set_direct_udp(direct);
+        let mut link = Link::new();
+        let stack = Rc::clone(&link.a);
+        let sock = UdpSocket::bind(&stack, 4433).unwrap();
+        let client = link.b.borrow_mut().udp_bind(50041).unwrap();
+        let (net, adapter) = network();
+        let mut upstream = adapter.rx.into_inner();
+        let mut c = Client::new(&net, 50041, &[b"h3"]);
+        let downstream = net.clients.borrow()[&c.addr].clone();
+        let pump = async {
+            let mut buf = [0; 1500];
+            let dst = SocketAddrV4::new(ADDR_A.into(), 4433);
+            loop {
+                while let Ok((data, _)) = upstream.try_recv() {
+                    link.b.borrow_mut().udp_send_to(client, &data, dst).unwrap();
+                }
+                link.step();
+                while let Ok((n, from)) = link.b.borrow_mut().udp_recv_from(client, &mut buf) {
+                    assert_eq!(from, dst);
+                    downstream.send(buf[..n].to_vec()).unwrap();
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let scenario = async {
+            c.connect().await;
+            for _ in 0..3 {
+                fetch(&mut c).await;
+            }
+            let counts = stack.borrow().counters();
+            assert_eq!(counts.udp_rx_direct > 0, direct);
+            assert_eq!(counts.udp_tx_direct > 0, direct);
+            assert_eq!(counts.rx_dropped(), 0);
+        };
+        tokio::select! {
+            e = Box::pin(server.run(sock, router())) => panic!("server stopped: {e}"),
+            () = pump => unreachable!(),
+            () = scenario => {}
+        }
+        // Cancelling the server drops its callback and releases the port.
+        let rebound = UdpSocket::bind(&stack, 4433).unwrap();
+        assert!(rebound.install_direct(|_, _, _| false));
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn handshake_alpn_request_and_connection_logs() {
     Box::pin(with_server(config(Duration::from_secs(5), true), |env| async move {
@@ -359,6 +419,51 @@ async fn handshake_alpn_request_and_connection_logs() {
                 && l.contains("reason=peer app=true code=0x100")),
             "{lines:?}"
         );
+    }))
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn echo_across_flow_control_and_enforce_request_limit() {
+    const LIMIT: usize = 1024 * 1024;
+    Box::pin(with_server(config(Duration::from_secs(10), false), |env| async move {
+        let mut c = Client::new(&env.net, 50040, &[b"h3"]);
+        c.connect().await;
+        let hdrs = [
+            h3::Header::new(b":method", b"POST"),
+            h3::Header::new(b":scheme", b"https"),
+            h3::Header::new(b":authority", b"localhost"),
+            h3::Header::new(b":path", b"/echo"),
+        ];
+        // The echoed response exceeds both the client's stream and connection
+        // windows. A repeated prefix or missing suffix must not pass this check.
+        let data: Vec<_> = (0..251u8).cycle().take(LIMIT + 1).collect();
+        for len in [LIMIT, LIMIT + 1] {
+            let sid = c.h3.as_mut().unwrap().send_request(&mut c.conn, &hdrs, false).unwrap();
+            let mut remaining = &data[..len];
+            c.until(|c| {
+                if !remaining.is_empty() {
+                    match c.h3.as_mut().unwrap().send_body(&mut c.conn, sid, remaining, true) {
+                        Ok(n) => remaining = &remaining[n..],
+                        Err(h3::Error::Done | h3::Error::StreamBlocked) => {}
+                        Err(e) => panic!("sending request: {e}"),
+                    }
+                }
+                c.finished.contains(&sid)
+            })
+            .await;
+            assert!(remaining.is_empty());
+            let (status, body) = c.responses.remove(&sid).unwrap();
+            if len == LIMIT {
+                assert_eq!(status, 200);
+                assert_eq!(body.len(), len);
+                assert!(body == data[..len]);
+            } else {
+                assert_eq!(status, 413);
+                assert!(body.is_empty());
+            }
+        }
+        assert_eq!(env.stats.get("quic_requests"), Some(1));
     }))
     .await;
 }

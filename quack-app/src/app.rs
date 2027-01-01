@@ -238,13 +238,14 @@ async fn serve(core: usize) {
     };
     let credentials = (!creds::CERT_CHAIN_PEM.is_empty() || !creds::KEY_PEM.is_empty())
         .then(|| TlsCredentials::new(creds::CERT_CHAIN_PEM, creds::KEY_PEM));
-    let server = match QuicServer::new(cfg, credentials.as_ref(), &mut ConsoleWriter, &mut KernelRng, &g.stats, g.log) {
+    let mut server = match QuicServer::new(cfg, credentials.as_ref(), &mut ConsoleWriter, &mut KernelRng, &g.stats, g.log) {
         Ok(s) => s,
         Err(e) => {
             g.log.error("quic", format_args!("core {core}: server not started: {e}"));
             return idle_forever().await;
         }
     };
+    server.set_direct_udp(!cfg!(feature = "buffered-quic"));
     poller::set_drain(core, server.drain_handle());
     let sock = match UdpSocket::bind(&stack, config::PORT) {
         Ok(s) => s,

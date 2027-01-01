@@ -206,6 +206,105 @@ fn run(s: &mut NetStack<MemDevice>, ms: i64) -> PollResult {
 }
 
 #[test]
+fn direct_rx_filters_before_mutation_and_preserves_the_buffered_path() {
+    let shared = Rc::new(RefCell::new(stack()));
+    let sock = UdpSocket::bind(&shared, 8443).unwrap();
+    let other = UdpSocket::bind(&shared, 8444).unwrap();
+    let calls = Rc::new(RefCell::new(0));
+    let count = Rc::clone(&calls);
+    assert!(sock.install_direct(move |payload, from, to| {
+        *count.borrow_mut() += 1;
+        assert_eq!(from, SocketAddrV4::new(PEER, 4000));
+        assert_eq!(to, SocketAddrV4::new(IP, 8443));
+        if payload == b"fallback" {
+            return false;
+        }
+        assert_eq!(payload, b"direct");
+        payload.fill(0);
+        true
+    }));
+    assert!(!other.install_direct(|_, _, _| unreachable!()));
+    let mut s = shared.borrow_mut();
+    let mut bad = udp_frame(8443, b"corrupt");
+    *bad.last_mut().unwrap() ^= 1;
+    s.device_mut().inject(bad);
+    let mut fragment = udp_frame(8443, b"fragment");
+    let mut ip = Ipv4Packet::new_unchecked(&mut fragment[14..]);
+    ip.set_more_frags(true);
+    ip.fill_checksum();
+    s.device_mut().inject(fragment);
+    let mut padded = udp_frame(8443, b"direct");
+    padded.resize(64, 0xaa);
+    s.device_mut().inject(padded);
+    s.device_mut().inject(udp_frame(8444, b"other"));
+    s.device_mut().inject(udp_frame(8443, b"fallback"));
+    assert!(run(&mut s, 1).sockets_changed);
+    assert_eq!(*calls.borrow(), 2);
+    assert_eq!(s.counters().udp_rx_direct, 1);
+    // The padded frame carries a 6-byte payload ("direct").
+    assert_eq!(s.counters().udp_rx_direct_bytes, 6);
+    assert_eq!(s.counters().rx_dropped(), 2);
+    let mut out = [0; 16];
+    for (h, expected) in [(other.handle(), &b"other"[..]), (sock.handle(), &b"fallback"[..])] {
+        let (n, _) = s.udp_recv_from(h, &mut out).unwrap();
+        assert_eq!(&out[..n], expected);
+        assert_eq!(s.udp_recv_from(h, &mut out), Err(RecvError::Empty));
+    }
+    assert_eq!(s.counters().udp_rx_buffered_bytes, (b"other".len() + b"fallback".len()) as u64);
+}
+
+#[test]
+fn direct_tx_resolves_the_next_hop_and_never_advances_on_a_miss_or_stall() {
+    let shared = Rc::new(RefCell::new(stack()));
+    let sock = UdpSocket::bind(&shared, 8443).unwrap();
+    assert!(sock.install_direct(|_, _, _| false));
+    let local = SocketAddrV4::new(PEER, 4000);
+    let remote = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 5000);
+    let mut never = |_: &mut [u8]| panic!("no usable reservation");
+    assert!(!sock.try_send_direct(local, 1350, &mut never));
+    {
+        let mut s = shared.borrow_mut();
+        // Make the peer our gateway. The only ARP reply came from another core.
+        s.set_static_ipv4(Ipv4Cidr::new(IP, 24), Some(PEER));
+        assert!(s.inject_arp(&arp_reply()));
+        run(&mut s, 1);
+        s.device_mut().set_tx_capacity(Some(0));
+    }
+    assert!(!sock.try_send_direct(remote, 1350, &mut never));
+    shared.borrow_mut().device_mut().set_tx_capacity(None);
+    assert!(!sock.try_send_direct(remote, 1473, &mut never));
+    assert!(sock.try_send_direct(remote, 1350, &mut |_| 0));
+    assert!(shared.borrow_mut().device_mut().take_tx().is_empty());
+    for peer in [local, remote] {
+        assert!(sock.try_send_direct(peer, 1350, &mut |buf| {
+            buf[..5].copy_from_slice(b"hello");
+            5
+        }));
+        let frames = shared.borrow_mut().device_mut().take_tx();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].len(), 42 + 5);
+        let eth = EthernetFrame::new_checked(&frames[0][..]).unwrap();
+        assert_eq!(eth.dst_addr(), EthernetAddress(PEER_MAC));
+        let ip = Ipv4Packet::new_checked(eth.payload()).unwrap();
+        assert!(ip.verify_checksum());
+        assert_eq!((ip.src_addr(), ip.dst_addr()), (IP, *peer.ip()));
+        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+        assert!(udp.verify_checksum(&IP.into(), &(*peer.ip()).into()));
+        assert_eq!((udp.src_port(), udp.dst_port()), (8443, peer.port()));
+        assert_eq!(udp.payload(), b"hello");
+    }
+    assert_eq!(shared.borrow().counters().udp_tx_direct, 2);
+    assert_eq!(shared.borrow().counters().udp_tx_direct_bytes, 10);
+    shared.borrow_mut().udp_send_to(sock.handle(), b"queued", local).unwrap();
+    assert_eq!(shared.borrow().counters().udp_tx_buffered_bytes, 6);
+    assert!(!sock.try_send_direct(local, 1350, &mut never));
+    run(&mut shared.borrow_mut(), 2);
+    assert!(sock.try_send_direct(local, 1350, &mut |_| 0));
+    run(&mut shared.borrow_mut(), 60_001);
+    assert!(!sock.try_send_direct(remote, 1350, &mut never));
+}
+
+#[test]
 fn backoff_doubles_from_one_to_sixty_four_seconds() {
     let secs: Vec<u64> = (0..9).map(|n| dhcp_backoff(n).as_secs()).collect();
     assert_eq!(secs, [1, 2, 4, 8, 16, 32, 64, 64, 64]);
@@ -262,6 +361,22 @@ fn icmp_echo_request_is_answered_with_same_payload() {
         })
         .expect("echo reply");
     assert_eq!(reply, (0x1234, 7, b"quack".to_vec()));
+}
+
+#[test]
+fn icmp_port_unreachable_does_not_expose_previous_tx_slot_bytes() {
+    let mut s = stack();
+    s.device_mut().inject(arp_request());
+    s.device_mut().inject(udp_frame(9999, b"closed"));
+    run(&mut s, 0);
+    let frames = s.device_mut().take_tx();
+    let reply = frames.iter().find(|f| f[12..14] == [0x08, 0]).expect("IPv4 reply");
+    let ip = Ipv4Packet::new_checked(&reply[14..]).unwrap();
+    assert_eq!(ip.next_header(), IpProtocol::Icmp);
+    let icmp = Icmpv4Packet::new_checked(ip.payload()).unwrap();
+    assert!(icmp.verify_checksum());
+    assert_eq!(&ip.payload()[..2], &[3, 3]); // Destination unreachable: port
+    assert_eq!(&ip.payload()[4..8], &[0; 4]); // Reserved, even on a dirty slot
 }
 
 #[test]
@@ -382,6 +497,36 @@ fn dhcp_failures_are_logged_with_exponential_backoff() {
     assert!(s.ipv4_addr().is_none());
     // A DHCPDISCOVER went out as a broadcast.
     assert!(!s.device_mut().take_tx().is_empty());
+}
+
+#[test]
+fn tx_stall_during_ingress_keeps_the_next_rx_frame_on_the_ring() {
+    let mut s = stack();
+    s.device_mut().inject(arp_request());
+    run(&mut s, 0);
+    s.device_mut().take_tx();
+    s.device_mut().set_tx_capacity(Some(0));
+    for seq in 1..=3 {
+        s.device_mut().inject(echo_frame(123, seq, b"stalled"));
+    }
+    run(&mut s, 1);
+    assert!(s.tx_blocked());
+    assert_eq!(s.device().rx_len(), 2);
+    run(&mut s, 2);
+    assert_eq!(s.device().rx_len(), 2);
+    s.device_mut().set_tx_capacity(None);
+    run(&mut s, 3);
+    assert_eq!(s.counters().tx_stalled, 1);
+    assert!(!s.tx_blocked());
+    let replies = s.device_mut().take_tx();
+    assert_eq!(replies.len(), 3);
+    for (seq, reply) in (1..=3).zip(replies) {
+        let ip = Ipv4Packet::new_checked(&reply[14..]).unwrap();
+        assert!(ip.verify_checksum());
+        let echo = Icmpv4Packet::new_checked(ip.payload()).unwrap();
+        assert!(echo.verify_checksum());
+        assert_eq!(echo.echo_seq_no(), seq);
+    }
 }
 
 #[test]

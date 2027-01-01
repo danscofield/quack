@@ -23,4 +23,5 @@ quack-counters = { path = "../quack-counters" }
 hmac = { version = "0.12", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 [dev-dependencies]
+quack-net = { path = "../quack-net", features = ["mock"] }
 proptest = { version = "1", default-features = false, features = ["std"] }

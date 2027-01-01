@@ -1,0 +1,21 @@
+[server]
+port = 8443
+max_connections = 1024
+idle_timeout_secs = 30
+retry = false
+[tls]
+dev_self_signed = true
+[content]
+dir = "site"
+[log]
+lines_per_second = 20
+[net]
+interrupts = "auto"
+[[module]]
+name = "static"
+crate = "quack-static"
+mount = "/site"
+[[module]]
+name = "stats"
+crate = "quack-stats"
+mount = "/_quack"

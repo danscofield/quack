@@ -12,7 +12,7 @@ use quack_kernel::irqmode::IrqMode;
 use quack_net::NetCounters;
 
 /// Registry names of the network stack counters, in [`net_values`] order.
-pub const NET_NAMES: [&str; 9] = [
+pub const NET_NAMES: [&str; 15] = [
     "net_rx_frames",
     "net_rx_accepted",
     "net_rx_filtered",
@@ -22,6 +22,12 @@ pub const NET_NAMES: [&str; 9] = [
     "net_rx_dropped_tcp",
     "net_tx_frames",
     "net_tx_stalled",
+    "net_udp_rx_direct",
+    "net_udp_tx_direct",
+    "net_udp_rx_direct_bytes",
+    "net_udp_tx_direct_bytes",
+    "net_udp_rx_buffered_bytes",
+    "net_udp_tx_buffered_bytes",
 ];
 /// Registry names of the ENA driver counters, in [`ena_values`] order.
 pub const ENA_NAMES: [&str; 6] =
@@ -45,8 +51,13 @@ pub const LOG_DROPPED: &str = "log_dropped";
 
 /// Network stack counters as an array matching [`NET_NAMES`].
 #[must_use]
-pub fn net_values(c: &NetCounters) -> [u64; 9] {
-    [c.rx_frames, c.rx_accepted, c.rx_filtered, c.rx_dropped_net, c.rx_dropped_oversize, c.rx_dropped_fragment, c.rx_dropped_tcp, c.tx_frames, c.tx_stalled]
+pub fn net_values(c: &NetCounters) -> [u64; 15] {
+    [
+        c.rx_frames, c.rx_accepted, c.rx_filtered, c.rx_dropped_net, c.rx_dropped_oversize,
+        c.rx_dropped_fragment, c.rx_dropped_tcp, c.tx_frames, c.tx_stalled,
+        c.udp_rx_direct, c.udp_tx_direct, c.udp_rx_direct_bytes, c.udp_tx_direct_bytes,
+        c.udp_rx_buffered_bytes, c.udp_tx_buffered_bytes,
+    ]
 }
 /// ENA counters as an array matching [`ENA_NAMES`].
 #[must_use]

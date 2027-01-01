@@ -30,7 +30,9 @@ UEFI firmware
 - The kernel and application are one statically linked `aarch64-unknown-linux-musl` program. Syscalls go to `quack-shim` instead of a kernel, so `std`, tokio, and BoringSSL (used by quiche) work unchanged.
 - Each core runs its own tokio `current_thread` runtime and owns one ENA queue pair, its network stack, and its QUIC connections. ENA RSS steers each flow to one queue, so the packet path has no cross-core locks. The cores share only the DHCP lease and ARP replies.
 - Each queue pair has its own MSI-X vector and LPI. An idle core spins briefly, then sleeps in `wfi` until its queue's interrupt or a timer wakes it. Without a usable interrupt path the core polls instead.
-- Static content is compiled into the image as byte arrays, along with a path table.
+- For established QUIC connections, quiche can decrypt validated short-header packets directly in completed RX slots. Only connection IDs are queued for the Tokio task; the driver reposts each slot before HTTP/3 handlers run. Unknown connections, handshakes and packets arriving while the task is busy use smoltcp's UDP queue.
+- On TX, quiche writes into a reserved NIC slot after 42 bytes of Ethernet/IPv4/UDP headroom. The stack fills headers and checksums in place. ENA LLQ still copies the inline prefix. smoltcp handles ARP discovery, DHCP, ICMP and TCP. Direct UDP uses a small mirror of local ARP mappings and the lease's default gateway. Missing neighbors, TX stalls and path changes fall back to buffered sends.
+- Static content is compiled into the image as byte arrays, along with a path table. HTTP/3 shares response `Bytes` with quiche's stream send queue. QUIC packet assembly, encryption and stream reassembly still move data.
 
 The design and requirements are in [`.kiro/specs/quack-unikernel`](.kiro/specs/quack-unikernel).
 
@@ -76,7 +78,7 @@ cargo xtask package
 
 Builds are reproducible. Directory walks are sorted, timestamps are fixed through `SOURCE_DATE_EPOCH`, paths are remapped, and the GPT and FAT writer is deterministic.
 
-`xtask/smoke/quack.toml` is the only config in the repository. It listens on UDP 8443 and, with `[tcp]` enabled, TCP 8443. It serves its `site/` directory under `/site`. Write your own `quack.toml` for anything else (see [Configuration](#configuration)).
+`xtask/smoke/quack.toml` is the example config. It listens on UDP 8443 and, with `[tcp]` enabled, TCP 8443. It serves its `site/` directory under `/site`. Write your own `quack.toml` for anything else (see [Configuration](#configuration)).
 
 ## Run locally in QEMU
 
@@ -271,11 +273,17 @@ To include it in an image:
 
 ```sh
 cargo test --workspace                          # host tests, including the ENA device model
+cargo test --release -p quack-net --test packet_path  # steady-state UDP allocation check with fixed NIC slots
+cargo test --release -p quack-net --test packet_path compare_udp_paths -- --ignored --nocapture
 . scripts/cross-env.sh && scripts/ci-checks.sh all   # dependency, ELF, clippy, and cargo-deny checks
 cargo test -p xtask --test qemu_smoke -- --nocapture
 ```
 
 `ci-checks.sh elf` needs a built image, and the target clippy step needs the cross environment. CI (`.github/workflows/ci.yml`) runs these checks on Linux in that order.
+
+`compare_udp_paths` times 1,350-byte unicast datagrams through two host stacks using preallocated slots, without encryption or NIC hardware. For an on-device comparison build the same config with and without `QUACK_KERNEL_FEATURES=buffered-quic`. The default enables direct UDP; `net_udp_rx_direct` and `net_udp_tx_direct` count datagrams that bypassed socket buffering and are subsets of `net_rx_accepted` and `net_tx_frames`. `net_udp_{rx,tx}_direct_bytes` and `net_udp_{rx,tx}_buffered_bytes` count UDP payload bytes on each path. The buffered path copies each payload byte twice per direction and the direct path copies none, so the stack's copies per payload byte are `2 * buffered / (direct + buffered)`.
+
+`bench/` holds on-device benchmark runs: the config, the driver script, the raw [oha](https://github.com/hatoo/oha) reports and stats snapshots, and a summary of each run.
 
 The QEMU smoke test boots the image with 1 and 4 cores. It checks the boot line, the DHCP lease, an HTTP/3 request (through a host `quiche-client` when one is available), and shutdown. It skips with a message when QEMU, the firmware, or zig is missing.
 
