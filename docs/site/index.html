@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QUACK — HTTP/3 unikernel and the c7g.xlarge zero-copy benchmark</title>
+  <title>QUACK — HTTP/3 unikernel</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -14,9 +14,6 @@
       <nav>
         <a href="#what">What it is</a>
         <a href="#how">How it works</a>
-        <a href="#bench">Benchmark</a>
-        <a href="#bytes">Byte counters</a>
-        <a href="#open">Open result</a>
       </nav>
     </div>
   </header>
@@ -34,20 +31,65 @@
 
       <h3>Status</h3>
       <p>Prototype. It boots on <code>t4g</code> and <code>c7g</code> instances, gets an address over DHCP, and passes <code>scripts/graviton-validate.sh</code>: 64 of 64 HTTP/3 requests return 200, and every receive queue carries traffic. On <code>c7g.xlarge</code>, every core runs in interrupt mode.</p>
-      <p>Known limits, as the root README lists them:</p>
+      <p>Known limits:</p>
       <ul class="plain">
         <li>IPv4 only. TCP, with HTTP/1.1 and HTTP/2 over TLS, is opt-in through the <code>[tcp]</code> section. There is no cleartext HTTP, <code>h2c</code>, or port-80 redirect.</li>
-        <li>The ENA low-latency queue (LLQ) path is implemented but has not run on hardware yet. <code>t4g</code> instances do not offer LLQ, so transmit uses host-memory queues.</li>
+        <li>The ENA low-latency queue (LLQ) transmit path has run on <code>c7g</code> hardware, including the recorded <code>c7g.xlarge</code> benchmark where each console shows <code>tx LLQ</code>. The user reports that the path has run many times. <code>t4g</code> instances do not offer LLQ, so those instances transmit with host-memory queues.</li>
         <li>Not benchmarked yet.</li>
       </ul>
-      <div class="note">
-        <p>Those last two lines are the root README as written on this branch. The same branch also adds <code>bench/2026-12-31-c7g-zero-copy/</code>. That record says the three c7g.xlarge images used ENA LLQ for transmit, and it stores the HTTP/3 measurements walked through below. The consoles in that directory show <code>tx LLQ</code> at bring-up. This page follows the bench record for the run, and leaves the root README wording unchanged.</p>
-      </div>
     </section>
 
     <section id="how">
       <h2>How it works</h2>
-      <pre class="tree">UEFI firmware
+      <p>The stack, from the root README:</p>
+      <div class="arch" id="arch">
+        <div class="arch-tree" role="tree" aria-label="QUACK stack">
+          <button type="button" class="arch-node" role="treeitem" data-part="firmware" aria-selected="true">
+            <span class="arch-name">UEFI firmware</span>
+          </button>
+          <div class="arch-branch" role="group">
+            <button type="button" class="arch-node" role="treeitem" data-part="boot" aria-selected="false">
+              <span class="arch-name">quack-boot</span>
+              <span class="arch-hint">UEFI stub: memory map, ACPI, RNG seed, ExitBootServices</span>
+            </button>
+            <div class="arch-branch" role="group">
+              <button type="button" class="arch-node" role="treeitem" data-part="kernel" aria-selected="false">
+                <span class="arch-name">quack-kernel</span>
+                <span class="arch-hint">MMU, GICv3 and ITS, timer, PSCI, ACPI/PCI, console, per-core executors</span>
+              </button>
+              <div class="arch-leaves" role="group">
+                <button type="button" class="arch-node" role="treeitem" data-part="ena" aria-selected="false">
+                  <span class="arch-name">quack-ena</span>
+                  <span class="arch-hint">ENA driver (admin queue, I/O queues, RSS, MSI-X)</span>
+                </button>
+                <button type="button" class="arch-node" role="treeitem" data-part="net" aria-selected="false">
+                  <span class="arch-name">quack-net</span>
+                  <span class="arch-hint">smoltcp: Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP</span>
+                </button>
+                <button type="button" class="arch-node" role="treeitem" data-part="http3" aria-selected="false">
+                  <span class="arch-name">quack-http3</span>
+                  <span class="arch-hint">quiche QUIC server and HTTP/3 to axum bridge</span>
+                </button>
+                <button type="button" class="arch-node" role="treeitem" data-part="https" aria-selected="false">
+                  <span class="arch-name">quack-https</span>
+                  <span class="arch-hint">TLS over TCP: HTTP/1.1 and HTTP/2 to axum, Alt-Svc (optional)</span>
+                </button>
+                <button type="button" class="arch-node" role="treeitem" data-part="modules" aria-selected="false">
+                  <span class="arch-name">modules</span>
+                  <span class="arch-hint">axum routers (quack-static, quack-stats, ...)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="arch-detail" id="arch-detail" aria-live="polite">
+          <p class="arch-detail-kicker">Selected part</p>
+          <h3 id="arch-detail-title">UEFI firmware</h3>
+          <p id="arch-detail-body">UEFI firmware. The README boot tree starts here, then <code>quack-boot</code>, the UEFI stub that loads the embedded kernel ELF and calls <code>ExitBootServices</code>.</p>
+        </aside>
+      </div>
+      <noscript>
+        <pre class="tree">UEFI firmware
   └─ quack-boot        UEFI stub: memory map, ACPI, RNG seed, ExitBootServices
        └─ quack-kernel  MMU, GICv3 and ITS, timer, PSCI, ACPI/PCI, console, per-core executors
             ├─ quack-ena     ENA driver (admin queue, I/O queues, RSS, MSI-X)
@@ -55,207 +97,14 @@
             ├─ quack-http3   quiche QUIC server and HTTP/3 to axum bridge
             ├─ quack-https   TLS over TCP: HTTP/1.1 and HTTP/2 to axum, Alt-Svc (optional)
             └─ modules       axum routers (quack-static, quack-stats, ...)</pre>
-      <ul class="plain">
-        <li>The kernel and application are one statically linked <code>aarch64-unknown-linux-musl</code> program. Syscalls go to <code>quack-shim</code> instead of a kernel, so <code>std</code>, tokio, and BoringSSL (used by quiche) work unchanged.</li>
-        <li>Each core runs its own tokio <code>current_thread</code> runtime and owns one ENA queue pair, its network stack, and its QUIC connections. ENA RSS steers each flow to one queue, so the packet path has no cross-core locks. The cores share only the DHCP lease and ARP replies.</li>
-        <li>Each queue pair has its own MSI-X vector and LPI. An idle core spins briefly, then sleeps in <code>wfi</code> until its queue's interrupt or a timer wakes it. Without a usable interrupt path the core polls instead.</li>
-        <li>For established QUIC connections, quiche can decrypt validated short-header packets directly in completed RX slots. Only connection IDs are queued for the Tokio task; the driver reposts each slot before HTTP/3 handlers run. Unknown connections, handshakes and packets arriving while the task is busy use smoltcp's UDP queue.</li>
-        <li>On TX, quiche writes into a reserved NIC slot after 42 bytes of Ethernet/IPv4/UDP headroom. The stack fills headers and checksums in place. ENA LLQ still copies the inline prefix. smoltcp handles ARP discovery, DHCP, ICMP and TCP. Direct UDP uses a small mirror of local ARP mappings and the lease's default gateway. Missing neighbors, TX stalls and path changes fall back to buffered sends.</li>
-        <li>Static content is compiled into the image as byte arrays, along with a path table. HTTP/3 shares response <code>Bytes</code> with quiche's stream send queue. QUIC packet assembly, encryption and stream reassembly still move data.</li>
-      </ul>
-
-      <h3>Network interrupts</h3>
-      <p>Each core wakes from its ENA queue's MSI-X interrupt, delivered through the GICv3 Interrupt Translation Service (ITS) as an LPI. An idle core spins for 10 to 50 µs, then sleeps in <code>wfi</code> until a packet arrives, so a packet after an idle period is handled at once. A safety timer still wakes the core every 10 ms (1 ms while it has open connections). Under sustained load the core keeps polling and does not sleep.</p>
-      <p><code>[net] interrupts = "auto"</code> is the default: use interrupts when every prerequisite holds, otherwise poll. A core that repeatedly finds completions without an interrupt goes back to polling. The console line for that fallback is <code>lost interrupts</code>.</p>
-
-      <h3>Crates</h3>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr><th>Crate</th><th>Purpose</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>quack-boot</code></td><td>UEFI stub that loads the embedded kernel ELF and calls <code>ExitBootServices</code></td></tr>
-            <tr><td><code>quack-kernel</code></td><td>Kernel runtime: entry, exceptions, MMU, GICv3, ITS and IORT, timer, PSCI, ACPI, PCI, console, executor glue</td></tr>
-            <tr><td><code>quack-shim</code></td><td>Replacement for the musl syscall layer</td></tr>
-            <tr><td><code>quack-mem</code></td><td>Page tables, physical page allocator, DMA allocator</td></tr>
-            <tr><td><code>quack-ena</code></td><td>ENA driver over a <code>Hal</code> trait, with a software device model for host tests</td></tr>
-            <tr><td><code>quack-net</code></td><td>smoltcp wrapper, async UDP socket, and TCP listener and stream</td></tr>
-            <tr><td><code>quack-http3</code></td><td>QUIC server and HTTP/3 to axum bridge</td></tr>
-            <tr><td><code>quack-https</code></td><td>TCP server: TLS (BoringSSL), HTTP/1.1 and HTTP/2 to axum through hyper, and the <code>Alt-Svc</code> header</td></tr>
-            <tr><td><code>quack-service</code></td><td><code>ServiceModule</code> trait, <code>ModuleContext</code>, and mount validation</td></tr>
-            <tr><td><code>quack-static</code></td><td>Static content module</td></tr>
-            <tr><td><code>quack-stats</code></td><td>Counters module (<code>/_quack/stats</code>)</td></tr>
-            <tr><td><code>quack-counters</code></td><td>Named atomic counter registry</td></tr>
-            <tr><td><code>quack-log</code></td><td>Leveled, rate-limited logger</td></tr>
-            <tr><td><code>quack-config</code></td><td><code>quack.toml</code> parsing and validation</td></tr>
-            <tr><td><code>quack-app</code></td><td>The generated main: links the configured modules and embeds the content</td></tr>
-            <tr><td><code>quack-virtio-net</code></td><td>Dev-only virtio-net device for QEMU</td></tr>
-            <tr><td><code>xtask</code></td><td><code>build</code>, <code>package</code>, <code>ami</code>, and <code>qemu</code> commands</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="caption">Crate purposes are the root README table. The design and requirements are in <code>.kiro/specs/quack-unikernel</code>.</p>
-    </section>
-
-    <section id="bench">
-      <h2>Zero-copy network path on c7g.xlarge</h2>
-      <p>HTTP/3 throughput and latency of three images under the same load. The numbers on this page are taken from the oha JSON reports and the <code>/_quack/stats</code> snapshots in <code>bench/2026-12-31-c7g-zero-copy/results/</code>, and they are embedded in <code>data.js</code>. The bench README also publishes a rounded requests/s and p99 table; this page keeps the recorded values.</p>
-
-      <div class="grid-3">
-        <article class="card">
-          <h3><i class="swatch main"></i>main</h3>
-          <p><code>main</code> at <code>a4e44e3</code>, default build. AMI <code>ami-0d6820b6b4af2f58a</code>.</p>
-        </article>
-        <article class="card">
-          <h3><i class="swatch buffered"></i>buffered</h3>
-          <p><code>perf/zero-copy-network</code> at <code>e9d4ca7</code> plus the UDP byte counters, built with <code>QUACK_KERNEL_FEATURES=buffered-quic</code>. AMI <code>ami-0a053fd865bfe1e04</code>.</p>
-        </article>
-        <article class="card">
-          <h3><i class="swatch direct"></i>direct</h3>
-          <p>Same source as <code>buffered</code>, default build. AMI <code>ami-0003a587833c8621d</code>.</p>
-        </article>
-      </div>
-      <p>All three were built from the bench <code>quack.toml</code> (UDP 8443, no TCP, <code>[net] interrupts = "auto"</code>) with random files of 1 KiB, 64 KiB, and 1 MiB. <code>buffered-quic</code> keeps the old socket path for comparison. Handshakes, unknown connection IDs, packets that arrive while the server task is busy, missing ARP, TX stalls, and path changes still use buffered UDP.</p>
-
-      <h3>Setup</h3>
-      <dl class="facts">
-        <dt>Server</dt>
-        <dd>c7g.xlarge (4 cores), one instance per image, subnet <code>subnet-aed872f3</code> (us-west-2c). The bench README says every core ran in interrupt mode, and TX used ENA LLQ.</dd>
-        <dt>Client</dt>
-        <dd>c7g.xlarge in the same subnet, Ubuntu 24.04, oha 1.17.0 built with <code>--features http3</code>.</dd>
-        <dt>Per cell</dt>
-        <dd><code>oha --http-version 3 --insecure -z 20s -c &lt;conns&gt;</code> against <code>/site/&lt;size&gt;.bin</code>, after a 5 s warm-up at 16 connections on the 64 KiB file. Connections stay open for the whole run.</dd>
-        <dt>Stats</dt>
-        <dd><code>/_quack/stats</code> was read from a second client host before and after each file size.</dd>
-        <dt>Runs</dt>
-        <dd>Each cell is a single 20 s run.</dd>
-      </dl>
-      <div class="note">
-        <p>The consoles saved with the results start with <code>irq: mode interrupt</code> on all three images, and each core's self-test line is <code>interrupt</code>. Later in the <code>buffered</code> console, core 3 prints <code>irq: core 3 poll (lost interrupts)</code>. Later in the <code>direct</code> console, core 0 prints <code>irq: core 0 poll (lost interrupts)</code>. The <code>main</code> console has no <code>lost interrupts</code> line. The saved consoles do not show a fault. This page records those lines. It does not treat them as the cause of any latency difference.</p>
-      </div>
-
-      <h3>Requests per second and p99</h3>
-      <p>Each cell is requests/s from oha <code>summary.requestsPerSec</code>, then p99 in milliseconds from <code>latencyPercentiles.p99</code>. Every report has <code>successRate</code> 1.0 and only status 200. oha also records <code>aborted due to deadline</code> once per open connection when the 20 s run ends; those are the client's cutoff, and the reports still count the completed responses as successes.</p>
-      <div class="table-scroll">
-        <table class="scan">
-          <thead>
-            <tr>
-              <th>Size</th>
-              <th>Conns</th>
-              <th class="num">main</th>
-              <th class="num">buffered</th>
-              <th class="num">direct</th>
-            </tr>
-          </thead>
-          <tbody id="results-body"></tbody>
-        </table>
-      </div>
-      <p class="caption">Requests/s / p99 ms. Source: <code>results/&lt;label&gt;/oha-&lt;size&gt;-c&lt;conns&gt;.json</code>.</p>
-
-      <p class="caption">Requests/s charts use a linear scale. p99 charts use a log scale so the one-connection latencies stay visible next to the larger 64-connection tails. The tables keep the linear recorded values.</p>
-      <div class="charts" id="charts"></div>
-
-      <h3>Payload throughput</h3>
-      <p>oha <code>summary.sizePerSec</code> is response payload bytes per second. At 1 MiB the bench README says <code>buffered</code> and <code>direct</code> move about 1.35 GB/s (about 11 Gbit/s), close to the instance's network limit, and that those cells measure the NIC, not the stack. The table below is the recorded <code>sizePerSec</code>, in GB/s (10<sup>9</sup> bytes).</p>
-      <div class="table-scroll">
-        <table class="scan">
-          <thead>
-            <tr>
-              <th>Size</th>
-              <th>Conns</th>
-              <th class="num">main GB/s</th>
-              <th class="num">buffered GB/s</th>
-              <th class="num">direct GB/s</th>
-            </tr>
-          </thead>
-          <tbody id="throughput-body"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section id="bytes">
-      <h2>Byte-counter findings</h2>
-      <p>UDP payload bytes by path, from the stats deltas around each file size (the three connection counts together). The buffered smoltcp path copies each payload byte twice per direction, and the direct path copies none, so the stack's copies per payload byte are <code>2 * buffered / (direct + buffered)</code>. <code>main</code> has no byte counters.</p>
-      <div class="table-scroll">
-        <table class="scan">
-          <thead>
-            <tr>
-              <th>Image</th>
-              <th>Size</th>
-              <th class="num">RX direct</th>
-              <th class="num">TX direct</th>
-              <th class="num">Copies / byte</th>
-              <th class="num">net_tx_stalled</th>
-            </tr>
-          </thead>
-          <tbody id="bytes-body"></tbody>
-        </table>
-      </div>
-      <h3>Raw UDP payload byte deltas</h3>
-      <div class="table-scroll">
-        <table class="scan">
-          <thead>
-            <tr>
-              <th>Image</th>
-              <th>Size</th>
-              <th class="num">RX direct bytes</th>
-              <th class="num">RX buffered bytes</th>
-              <th class="num">TX direct bytes</th>
-              <th class="num">TX buffered bytes</th>
-            </tr>
-          </thead>
-          <tbody id="bytes-raw-body"></tbody>
-        </table>
-      </div>
-      <p class="caption">Deltas of <code>stats-after-&lt;size&gt;.json</code> minus <code>stats-before-&lt;size&gt;.json</code>. The bench README summarizes the direct path as 99.8% / 100% at 1 KiB, 99.7% / 100% at 64 KiB, and 98.3% / 98.2% at 1 MiB, with 0.00 to 0.04 stack copies per payload byte, against 2.00 for <code>buffered</code>, and 47,464 <code>net_tx_stalled</code> on the direct 1 MiB size. The 1 MiB direct stall delta in the snapshots is 47,464. The buffered 1 MiB stall delta is 10,649. The main 1 MiB stall delta is 42,804.</p>
-      <p>The pull request describes the remaining fallback on the direct path as mostly TX stalls at 1 MiB. The snapshots record those stall counts. They do not, by themselves, split the buffered-byte remainder into stalls, handshakes, busy-task arrivals, missing ARP, and path changes.</p>
-    </section>
-
-    <section id="open">
-      <h2>Open result: one connection</h2>
-      <div class="open">
-        <h3>What the single-connection cells show</h3>
-        <p>With one connection, <code>buffered</code> is faster than both <code>main</code> and <code>direct</code> at every response size in this run. At 1 KiB the recorded rates are 9,401.136 requests/s for <code>buffered</code>, 4,059.158 for <code>direct</code>, and 3,672.694 for <code>main</code>. The pull request states the same comparison in rounded form: <code>buffered</code> is more than twice as fast as both <code>main</code> and <code>direct</code>, with p50 0.10 ms against 0.26 ms and 0.24 ms at 1 KiB. <code>main</code> and <code>direct</code> are close to each other; <code>buffered</code> is the outlier.</p>
-        <p>A review of the driver-to-task handoff, noted on the pull request, found no extra wake-up, poll, or doorbell delay on the direct path. The idea that the buffered path keeps its core from sleeping between requests, so the next request needs no interrupt wake-up, is unconfirmed. This benchmark does not record <code>sleeps</code>, <code>spin_hits</code>, <code>spin_misses</code>, and <code>irq_wakes</code> around each single-connection cell, so it does not show that idle-policy cause. The stats snapshots are taken around each file size, which covers the 1, 16, and 64 connection cells together.</p>
-      </div>
-      <div class="table-scroll">
-        <table class="scan">
-          <thead>
-            <tr>
-              <th>Size</th>
-              <th>Image</th>
-              <th class="num">Requests/s</th>
-              <th class="num">p50 ms</th>
-              <th class="num">p99 ms</th>
-            </tr>
-          </thead>
-          <tbody id="single-body"></tbody>
-        </table>
-      </div>
-      <p class="caption">One-connection cells only. p50 and p99 are <code>latencyPercentiles</code> from the same oha reports, in milliseconds.</p>
-    </section>
-
-    <section id="sources">
-      <h2>Sources</h2>
-      <ul class="plain">
-        <li>Root <code>README.md</code> on <code>perf/zero-copy-network</code>, for what QUACK is, status, how it works, crates, and interrupts. <code>main</code> has the same root README topics, without the zero-copy packet-path bullets.</li>
-        <li><code>bench/2026-12-31-c7g-zero-copy/README.md</code>, for the run setup, image labels, and the published summary.</li>
-        <li>The oha reports and stats snapshots under <code>bench/2026-12-31-c7g-zero-copy/results/</code>.</li>
-        <li>Pull request 6, for the change summary and the open single-connection note.</li>
-      </ul>
-      <p>This directory is static. Open <code>index.html</code> directly, or serve the directory. The page does not fetch the benchmark numbers over the network.</p>
-      <noscript>
-        <p>The tables and charts are filled from the embedded <code>data.js</code>. Enable JavaScript to see them. The narrative above does not depend on a network fetch.</p>
       </noscript>
     </section>
   </main>
 
   <footer class="wrap">
-    <p>Licensed under either of MIT or Apache-2.0, at your option, as declared in <code>Cargo.toml</code>. Benchmark date recorded in the bench directory: 2026-12-31.</p>
+    <p>Licensed under either of MIT or Apache-2.0, at your option, as declared in <code>Cargo.toml</code>.</p>
   </footer>
 
-  <script src="data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

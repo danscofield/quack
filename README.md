@@ -11,7 +11,7 @@ Prototype. It boots on `t4g` and `c7g` instances, gets an address over DHCP, and
 Known limits:
 
 - IPv4 only. TCP, with HTTP/1.1 and HTTP/2 over TLS, is opt-in through the `[tcp]` section. There is no cleartext HTTP, `h2c`, or port-80 redirect.
-- The ENA low-latency queue (LLQ) path is implemented but has not run on hardware yet. `t4g` instances do not offer LLQ, so transmit uses host-memory queues.
+- The ENA low-latency queue (LLQ) transmit path has run on c7g hardware, including the recorded c7g.xlarge benchmark where each console shows tx LLQ. The user reports that the path has run many times. `t4g` instances do not offer LLQ, so those instances transmit with host-memory queues.
 - Not benchmarked yet.
 
 ## How it works
