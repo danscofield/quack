@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HTTP/3 server · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html" aria-current="page">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>HTTP/3 server</h1>
+      <p class="lede">Each core runs a QUIC server on the configured UDP port. It uses Cloudflare's <a href="https://github.com/cloudflare/quiche">quiche</a> for QUIC, TLS 1.3 (through BoringSSL) and HTTP/3, and hands every request to the axum router.</p>
+      <dl class="facts">
+        <dt>Crate</dt><dd><code>quack-http3</code> (<code>server.rs</code>, <code>convert.rs</code>, <code>tls.rs</code>)</dd>
+        <dt>Config</dt><dd><code>[server]</code> (<code>port</code>, <code>max_connections</code>, <code>idle_timeout_secs</code>, <code>retry</code>) and <code>[tls]</code></dd>
+        <dt>Related</dt><dd><a href="net.html#direct">Direct UDP path</a>, <a href="modules.html">Service modules</a>, <a href="https.html">HTTPS over TCP</a></dd>
+      </dl>
+
+      <h2 id="connections">Connections</h2>
+      <p>The server keeps a table of its connections, keyed by the 16-byte connection IDs it issues. Because RSS sends every packet of a flow to one core, each core's table holds only the connections that live on that core.</p>
+      <ul>
+        <li><strong>New connections.</strong> Only a well-formed client Initial in a datagram of at least 1,200 bytes can create state. Packets for unknown connections are routed using only the version-independent fields of the header.</li>
+        <li><strong>Retry.</strong> With <code>retry = true</code>, the server first answers with a Retry packet and allocates state only after the client echoes the token, which proves it owns its address. The token is an HMAC tag over the original connection ID, so the server stays stateless until then.</li>
+        <li><strong>Limits.</strong> <code>max_connections</code> is split evenly across cores. A new connection beyond a core's share is refused with <code>CONNECTION_REFUSED</code>.</li>
+        <li><strong>Timeouts.</strong> Connections idle for <code>idle_timeout_secs</code> are closed. Each connection's timer is driven by the core's tokio runtime.</li>
+        <li><strong>Drain.</strong> On shutdown or when the address changes, the server stops accepting handshakes while existing connections finish.</li>
+      </ul>
+
+      <h2 id="direct">Receive</h2>
+      <p>quiche's receive call is synchronous, so it can run inside the network poll itself. For an established connection, the <a href="net.html#direct">direct path</a> passes the packet in the card's receive buffer straight to quiche, which decrypts it there. Only the connection ID is handed to the QUIC task, in batches of up to 64 per wake-up. HTTP/3 processing, timers and output stay in the task. Handshakes and everything else arrive through the UDP socket.</p>
+
+      <h2 id="requests">Requests and responses</h2>
+      <p>For each new request stream, the server converts the HTTP/3 header list into an <code>http::Request</code> following RFC 9114 section 4.3, reads the body (up to 1&nbsp;MiB; larger bodies get <code>413</code>), and spawns the axum router's handler as a local task on the same core. When the handler finishes, its response goes back to the connection loop.</p>
+      <p>Response bodies are shared, not copied, into quiche's stream send queue: an axum body made of <code>Bytes</code> (such as static content embedded in the image) is referenced by the retransmission queue directly. quiche then encrypts the stream data into packets, and each packet goes into a reserved transmit slot on the card. The server buffers response bodies of up to 16&nbsp;MiB.</p>
+      <p>Malformed requests are rejected with <code>H3_MESSAGE_ERROR</code>, and HTTP/3 layer errors close the connection with the matching RFC 9114 error code.</p>
+
+      <h2 id="tls">TLS credentials</h2>
+      <p>The certificate chain and private key are PEM files named in <code>[tls]</code> and compiled into the image. <code>dev_self_signed = true</code> generates a self-signed certificate for <code>localhost</code> at build time instead, for development; clients then need <code>-k</code> or an equivalent. At startup the server checks that the credentials parse and that BoringSSL accepts them; if not, it prints the reason and serves nothing. Secrets are redacted from logs. The same credentials serve the <a href="https.html">HTTPS server</a>.</p>
+
+      <h2 id="randomness">Randomness</h2>
+      <p>The Retry token key and the connection ID key are drawn from the kernel's ChaCha20 generator at startup. TLS randomness comes from BoringSSL, which reads the same generator through <code>getrandom</code>. See <a href="boot.html#kernel-entry">kernel entry</a>.</p>
+
+      <h2 id="counters">Counters</h2>
+      <p>The server counts requests per core as <code>core&lt;N&gt;_quic_requests</code>. See <a href="../guides/observability.html">Observability</a>.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="net.html"><span>Previous</span>Network stack</a>
+        <a class="next" rel="next" href="https.html"><span>Next</span>HTTPS over TCP</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

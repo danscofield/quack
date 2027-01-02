@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deploy to EC2 · QUACK guides</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="../architecture/index.html">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Guides">
+      <p>Guides</p>
+      <ol>
+        <li><a href="index.html">All guides</a></li>
+        <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="deploy.html" aria-current="page">Deploy to EC2</a></li>
+        <li><a href="configuration.html">Configuration</a></li>
+        <li><a href="modules.html">Write a module</a></li>
+        <li><a href="observability.html">Observability</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../architecture/index.html">Architecture</a></li>
+        <li><a href="../performance.html">Performance</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Guides</p>
+      <h1>Deploy to EC2</h1>
+      <p class="lede">A QUACK image becomes an ordinary arm64 UEFI AMI. You launch it like any other AMI, on any Graviton instance type with ENA. There is no SSH and no key pair: the serial console and the counters endpoint are how you observe it.</p>
+
+      <h2 id="requirements">What you need</h2>
+      <ul>
+        <li>The <a href="getting-started.html#prerequisites">build prerequisites</a>.</li>
+        <li>The AWS CLI with credentials that can create snapshots, register images and launch instances.</li>
+        <li><a href="https://github.com/awslabs/coldsnap">coldsnap</a>: <code>cargo install --locked coldsnap</code>.</li>
+        <li>For a public site: a TLS certificate and key for your hostname, as PEM files.</li>
+      </ul>
+
+      <h2 id="config">1. Prepare the config</h2>
+      <p>Start from the root <code>quack.toml</code>, which serves this documentation site at <code>/</code> on port 443, or write your own. For a real hostname, replace the development certificate:</p>
+      <pre><code>[tls]
+cert = "certs/server.pem"  # PEM certificate chain, relative to the config file
+key = "certs/server.key"   # PEM private key</code></pre>
+      <p>The certificate and key are compiled into the image, so treat the image and its AMI as secret material. Enable <code>[tcp]</code> if browsers should reach the site; they connect over TCP first and then switch to HTTP/3. See <a href="configuration.html">Configuration</a>.</p>
+
+      <h2 id="build">2. Build and package</h2>
+      <pre><code>. scripts/cross-env.sh          # only on hosts without an aarch64 musl toolchain
+cargo xtask build --config path/to/quack.toml --cores 4
+cargo xtask package</code></pre>
+      <p>Build without the <code>qemu</code> feature, so the image uses the ENA driver. <code>--cores</code> only affects the TCP memory estimate in the build report; the image uses every core of whatever instance it boots on.</p>
+      <p>Builds are reproducible: directory walks are sorted, timestamps are fixed through <code>SOURCE_DATE_EPOCH</code>, paths are remapped, and the disk image writer is deterministic. The same source, config and credentials produce the same image. (<code>dev_self_signed</code> generates a new key on every build, so those images differ.)</p>
+
+      <h2 id="ami">3. Register an AMI</h2>
+      <pre><code>cargo xtask ami --name quack-$(date +%s) --region us-west-2</code></pre>
+      <p>This uploads the disk image straight into an EBS snapshot with coldsnap, which takes about 10 seconds, then registers an arm64 UEFI AMI with ENA support and prints its ID. AMI names must be unique per region. To upload through S3 and <code>ec2 import-snapshot</code> instead (several minutes, and it needs the <code>vmimport</code> service role), pass <code>--bucket &lt;bucket&gt;</code> or <code>--via s3</code>.</p>
+
+      <h2 id="network">4. Open the ports</h2>
+      <p>The security group must allow inbound <strong>UDP</strong> on the QUIC port. With <code>[tcp]</code> enabled it must also allow <strong>TCP</strong> on the TCP port:</p>
+      <pre><code>aws ec2 authorize-security-group-ingress --group-id sg-... --protocol udp --port 443 --cidr 0.0.0.0/0
+aws ec2 authorize-security-group-ingress --group-id sg-... --protocol tcp --port 443 --cidr 0.0.0.0/0</code></pre>
+      <p>ICMP is optional; QUACK answers ping only if the group allows it.</p>
+
+      <h2 id="launch">5. Launch</h2>
+      <pre><code>aws ec2 run-instances --region us-west-2 \
+  --image-id ami-... --instance-type c7g.large \
+  --subnet-id subnet-... --security-group-ids sg-... \
+  --associate-public-ip-address</code></pre>
+      <p>Any Graviton instance type with ENA works; QUACK is tested on <code>t4g</code>, <code>c6g</code> and <code>c7g</code>. It gets its address from DHCP. Point a DNS record at the instance's public address (or an Elastic IP) if clients should use a hostname.</p>
+      <p>Boot progress and logs go to the serial console:</p>
+      <pre><code>aws ec2 get-console-output --instance-id i-... --latest --output text</code></pre>
+      <p>A healthy boot shows the ENA bring-up, <code>irq: mode interrupt</code>, a DHCP lease, and the banner. See <a href="observability.html#console">Observability</a> for what each line means.</p>
+
+      <h2 id="update">Updating and stopping</h2>
+      <p>To change content or configuration, build a new image and AMI and replace the instance. Stopping or terminating the instance presses its virtual power button; QUACK stops accepting connections, lets open ones finish for a short grace period, and powers off.</p>
+
+      <h2 id="validate">Validate a build on hardware</h2>
+      <p><code>scripts/graviton-validate.sh</code> checks an AMI end to end. It launches an instance, checks the boot line and ENA bring-up, sends HTTP/3 requests from a client host in the same VPC, checks that more than one receive queue carried traffic, and terminates the instance. With <code>[tcp]</code> it also checks HTTP/2, HTTP/1.1 and <code>Alt-Svc</code>. <code>EXPECT_IRQ_MODE=interrupt</code> also requires every core to run in interrupt mode. The header of the script lists its environment variables:</p>
+      <pre><code>AMI_ID=ami-... SUBNET_ID=subnet-... SECURITY_GROUP=sg-... CLIENT_HOST=user@client \
+INSTANCE_TYPE=c7g.xlarge QUACK_PORT=8443 REQUEST_PATH=/site/ EXPECT_IRQ_MODE=interrupt \
+scripts/graviton-validate.sh</code></pre>
+      <p><code>scripts/irq-compare.sh</code> compares an interrupt-mode image with a poll-mode image: idle wake-ups per second, latency after an idle gap, and latency under load.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="getting-started.html"><span>Previous</span>Getting started</a>
+        <a class="next" rel="next" href="configuration.html"><span>Next</span>Configuration</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

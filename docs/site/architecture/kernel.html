@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kernel and cores · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html" aria-current="page">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>Kernel and cores</h1>
+      <p class="lede">The kernel is a library linked into the application. It owns the hardware, gives each core its own tokio runtime, and answers the Linux system calls that the Rust standard library, tokio and BoringSSL make.</p>
+      <dl class="facts">
+        <dt>Crates</dt><dd><code>quack-kernel</code>, <code>quack-shim</code>, <code>quack-app</code></dd>
+        <dt>Target</dt><dd><code>aarch64-unknown-linux-musl</code>, statically linked, exception level 1</dd>
+        <dt>Cores</dt><dd>Up to 192, one executor each</dd>
+        <dt>Related</dt><dd><a href="boot.html">Boot</a>, <a href="interrupts.html">Interrupts</a>, <a href="heap.html">Memory and heap</a></dd>
+      </dl>
+
+      <h2 id="per-core">Per-core layout</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 300" role="img" aria-labelledby="pc-title pc-desc">
+          <title id="pc-title">What each core owns and what the cores share</title>
+          <desc id="pc-desc">Each core owns its stack, per-core data, thread-local storage, tokio runtime, ENA queue pair, network stack, QUIC and TCP connections, and heap cache. All cores share the buddy allocator, the GIC and ITS, the DHCP lease and ARP replies, and the counter registry.</desc>
+          <rect class="group" x="10" y="10" width="280" height="200" rx="6"/>
+          <text class="title" x="24" y="32">Core 0</text>
+          <rect class="group" x="310" y="10" width="280" height="200" rx="6"/>
+          <text class="title" x="324" y="32">Core 1</text>
+          <rect class="group" x="610" y="10" width="280" height="200" rx="6"/>
+          <text class="title" x="624" y="32">Core N</text>
+
+          <g>
+            <rect class="box" x="24" y="44" width="120" height="30" rx="3"/><text class="small" x="32" y="63">256 KiB stack</text>
+            <rect class="box" x="154" y="44" width="122" height="30" rx="3"/><text class="small" x="162" y="63">PerCpu, TLS block</text>
+            <a href="#executors"><rect class="box green" x="24" y="82" width="252" height="30" rx="3"/><text class="small" x="32" y="101">tokio current_thread runtime</text></a>
+            <a href="ena.html"><rect class="box warm" x="24" y="120" width="120" height="30" rx="3"/><text class="small" x="32" y="139">ENA queue pair</text></a>
+            <a href="net.html"><rect class="box" x="154" y="120" width="122" height="30" rx="3"/><text class="small" x="162" y="139">network stack</text></a>
+            <a href="http3.html"><rect class="box" x="24" y="158" width="120" height="30" rx="3"/><text class="small" x="32" y="177">connections</text></a>
+            <a href="heap.html#caches"><rect class="box blue" x="154" y="158" width="122" height="30" rx="3"/><text class="small" x="162" y="177">heap cache</text></a>
+          </g>
+          <g>
+            <rect class="box" x="324" y="44" width="120" height="30" rx="3"/><text class="small" x="332" y="63">256 KiB stack</text>
+            <rect class="box" x="454" y="44" width="122" height="30" rx="3"/><text class="small" x="462" y="63">PerCpu, TLS block</text>
+            <a href="#executors"><rect class="box green" x="324" y="82" width="252" height="30" rx="3"/><text class="small" x="332" y="101">tokio current_thread runtime</text></a>
+            <a href="ena.html"><rect class="box warm" x="324" y="120" width="120" height="30" rx="3"/><text class="small" x="332" y="139">ENA queue pair</text></a>
+            <a href="net.html"><rect class="box" x="454" y="120" width="122" height="30" rx="3"/><text class="small" x="462" y="139">network stack</text></a>
+            <a href="http3.html"><rect class="box" x="324" y="158" width="120" height="30" rx="3"/><text class="small" x="332" y="177">connections</text></a>
+            <a href="heap.html#caches"><rect class="box blue" x="454" y="158" width="122" height="30" rx="3"/><text class="small" x="462" y="177">heap cache</text></a>
+          </g>
+          <g>
+            <rect class="box" x="624" y="44" width="120" height="30" rx="3"/><text class="small" x="632" y="63">256 KiB stack</text>
+            <rect class="box" x="754" y="44" width="122" height="30" rx="3"/><text class="small" x="762" y="63">PerCpu, TLS block</text>
+            <a href="#executors"><rect class="box green" x="624" y="82" width="252" height="30" rx="3"/><text class="small" x="632" y="101">tokio current_thread runtime</text></a>
+            <a href="ena.html"><rect class="box warm" x="624" y="120" width="120" height="30" rx="3"/><text class="small" x="632" y="139">ENA queue pair</text></a>
+            <a href="net.html"><rect class="box" x="754" y="120" width="122" height="30" rx="3"/><text class="small" x="762" y="139">network stack</text></a>
+            <a href="http3.html"><rect class="box" x="624" y="158" width="120" height="30" rx="3"/><text class="small" x="632" y="177">connections</text></a>
+            <a href="heap.html#caches"><rect class="box blue" x="754" y="158" width="122" height="30" rx="3"/><text class="small" x="762" y="177">heap cache</text></a>
+          </g>
+
+          <rect class="group" x="10" y="226" width="880" height="62" rx="6"/>
+          <text class="label" x="24" y="246">Shared</text>
+          <a href="heap.html#buddy"><rect class="box blue" x="84" y="238" width="206" height="38" rx="3"/><text class="small" x="94" y="261">buddy allocator (ticket lock)</text></a>
+          <a href="interrupts.html"><rect class="box blue" x="300" y="238" width="170" height="38" rx="3"/><text class="small" x="310" y="261">GICv3 distributor, ITS</text></a>
+          <a href="net.html#shared"><rect class="box" x="480" y="238" width="180" height="38" rx="3"/><text class="small" x="490" y="261">DHCP lease, ARP replies</text></a>
+          <a href="../guides/observability.html"><rect class="box" x="670" y="238" width="206" height="38" rx="3"/><text class="small" x="680" y="261">counter registry, console</text></a>
+        </svg>
+        <figcaption>Nothing in a core's column is touched by another core during normal operation. The shared services are reached rarely: the buddy allocator only when a heap cache runs empty or full.</figcaption>
+      </figure>
+      <p>The ENA card's receive-side scaling sends every packet of a flow to one queue, and each queue belongs to one core. So a QUIC or TCP connection is created, served and closed on one core, and its state is never locked. The card offers a limited number of queue pairs; a core without one still runs, but serves no network traffic.</p>
+
+      <h2 id="executors">Executors and the idle loop</h2>
+      <p>Every core builds a tokio <code>current_thread</code> runtime and runs one root future: wait for a DHCP address, build the axum router from the linked modules, and serve QUIC (and TCP, when enabled) on the configured port. Handlers run as tasks on that runtime.</p>
+      <p>When the runtime has no ready task, tokio calls the park hook. One turn of the idle governor then:</p>
+      <ol>
+        <li>Clears the core's wake flag and polls the network card queue.</li>
+        <li>Spins for 10 to 50&nbsp;µs if there was recent activity, because another packet usually follows soon.</li>
+        <li>Otherwise arms the architectural timer and sleeps. The sleep masks interrupts, checks the wake flag, executes <code>wfi</code> and unmasks, so a packet interrupt that lands between the poll and the sleep is never lost.</li>
+      </ol>
+      <p>In interrupt mode the timer is a safety net: 10&nbsp;ms when idle, 1&nbsp;ms while connections are open, and the queue's interrupt ends the sleep sooner. In poll mode the sleep backs off from 50&nbsp;µs to 1&nbsp;ms. Under sustained load the core never sleeps. After each sleep the hook wakes a small tick task, so tokio's own park returns at once and only advances its timers. See <a href="interrupts.html#idle">Interrupts</a>.</p>
+
+      <h2 id="bringup">Application bring-up</h2>
+      <p><code>quack-app</code> is the generated <code>main</code>. <code>cargo xtask build</code> writes the list of configured modules into it and links it with the kernel's linker script and without the musl start files, so the kernel's <code>_start</code> is the entry point. Bring-up runs in this order:</p>
+      <ol>
+        <li>On the boot core, <code>quack_app_init</code> creates the logger and counter registry, initializes the network card and its queue interrupts, and registers the executor hooks.</li>
+        <li>The kernel starts the other cores. Each core sets up its thread-local storage and builds its network stack over its own queue pair, which starts DHCP.</li>
+        <li>Each core's root future waits for an address, builds the router, and starts the servers.</li>
+      </ol>
+
+      <h2 id="shim">The syscall shim</h2>
+      <p>The program is built for Linux, so the Rust standard library, tokio and BoringSSL (used by quiche for TLS 1.3) work without changes. Their system calls go to <code>quack-shim</code> instead of a kernel. It implements only what those libraries need:</p>
+      <ul>
+        <li>Anonymous <code>mmap</code>, <code>munmap</code>, <code>mremap</code> and <code>brk</code>, served from the <a href="heap.html">page allocator</a>.</li>
+        <li><code>futex</code>, over a table of wait queues using <code>wfe</code> and <code>sev</code>.</li>
+        <li><code>clock_gettime</code> from the architectural timer, <code>getrandom</code> from the kernel's ChaCha20 generator, and <code>write</code> to the console.</li>
+        <li>Thread-local storage setup and <code>exit_group</code>.</li>
+      </ul>
+      <p>There is no <code>open</code>, <code>read</code>, <code>stat</code> or any other file or path call. Those return <code>ENOSYS</code>, and <code>mmap</code> refuses file-backed mappings. musl's own initialization runs once with a synthetic auxiliary vector, so it finds the page size, hardware capabilities, a stack-protector seed and the program headers that panic unwinding needs.</p>
+
+      <h2 id="panics">Panics and faults</h2>
+      <p>A panic inside a handler unwinds to tokio's task boundary and ends only that task; the request fails and the server keeps running. A panic inside kernel code (the network poll, the park hook, bring-up, the allocator) halts the core with the message and location on the console. CPU exceptions print the fault syndrome and halt the core. See <a href="../guides/observability.html#faults">Observability</a>.</p>
+
+      <h2 id="mmio">Device access</h2>
+      <p>On Nitro, some devices (the GIC, PCI configuration space, the UART) are emulated by the hypervisor, which decodes each trapped access from the fault syndrome. Load and store pairs, and accesses with base-register writeback, carry no syndrome and cannot be emulated. QUACK's register accessors use inline assembly with a single <code>[Xn]</code> addressing form, as Linux's <code>readl</code> and <code>writel</code> do.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="boot.html"><span>Previous</span>Boot</a>
+        <a class="next" rel="next" href="heap.html"><span>Next</span>Memory and heap</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

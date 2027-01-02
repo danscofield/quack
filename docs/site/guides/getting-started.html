@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting started · QUACK guides</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="../architecture/index.html">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Guides">
+      <p>Guides</p>
+      <ol>
+        <li><a href="index.html">All guides</a></li>
+        <li><a href="getting-started.html" aria-current="page">Getting started</a></li>
+        <li><a href="deploy.html">Deploy to EC2</a></li>
+        <li><a href="configuration.html">Configuration</a></li>
+        <li><a href="modules.html">Write a module</a></li>
+        <li><a href="observability.html">Observability</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../architecture/index.html">Architecture</a></li>
+        <li><a href="../performance.html">Performance</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Guides</p>
+      <h1>Getting started</h1>
+      <p class="lede">Build a QUACK image and boot it in QEMU on your own machine. QEMU has no ENA network card, so local images use a virtio-net driver instead; everything above the driver is the same code that runs on EC2.</p>
+
+      <h2 id="prerequisites">Prerequisites</h2>
+      <ul>
+        <li><a href="https://rustup.rs">rustup</a>. The repository's <code>rust-toolchain.toml</code> pins the nightly toolchain, its components, and the <code>aarch64-unknown-linux-musl</code> and <code>aarch64-unknown-uefi</code> targets. They install on first use.</li>
+        <li><code>cmake</code>, to build the BoringSSL that quiche vendors.</li>
+        <li>An aarch64 musl C toolchain. On a host without one, such as macOS, install <a href="https://ziglang.org">zig</a> and source <code>scripts/cross-env.sh</code> before building. It sets zig up as the C and C++ compiler with matching headers and libraries.</li>
+        <li><code>qemu-system-aarch64</code> and the edk2 aarch64 firmware. <code>brew install qemu</code> includes both.</li>
+        <li>An HTTP/3-capable client, such as a <code>curl</code> built with HTTP/3 support.</li>
+      </ul>
+
+      <h2 id="build">Build an image</h2>
+      <pre><code>git clone https://github.com/danscofield/quack.git
+cd quack
+. scripts/cross-env.sh      # only on hosts without an aarch64 musl toolchain
+QUACK_KERNEL_FEATURES=qemu,heap-checks cargo xtask build --config xtask/smoke/quack.toml
+cargo xtask package</code></pre>
+      <ul>
+        <li>The <code>qemu</code> feature selects the virtio-net driver. <code>heap-checks</code> turns on the heap's run-time safety checks, which is useful while developing.</li>
+        <li><code>xtask/smoke/quack.toml</code> listens on port 8443 and serves the files in <code>xtask/smoke/site/</code> under <code>/site</code>, plus the counters at <code>/_quack/stats</code>.</li>
+        <li><code>build</code> writes <code>target/quack/BOOTAA64.EFI</code> and prints a size report. <code>package</code> wraps it in a bootable disk image, <code>target/quack/quack.img</code>.</li>
+      </ul>
+
+      <h2 id="run">Boot it</h2>
+      <pre><code>cargo xtask qemu --port 8443 --cores 2</code></pre>
+      <p>The serial console prints the boot steps, the DHCP lease, and a banner with the image version. QEMU forwards UDP and TCP port 8443 from your machine to the guest.</p>
+
+      <h2 id="request">Send requests</h2>
+      <p>From another terminal:</p>
+      <pre><code>curl --http3-only -k https://localhost:8443/site/
+curl -k https://localhost:8443/_quack/stats</code></pre>
+      <p><code>-k</code> is needed because the smoke config uses a self-signed development certificate. The smoke config also enables <code>[tcp]</code>, so HTTP/2 and HTTP/1.1 work too, and their responses carry an <code>Alt-Svc</code> header pointing at HTTP/3:</p>
+      <pre><code>curl --http2 -k -i https://localhost:8443/site/
+curl --http1.1 -k -i https://localhost:8443/site/</code></pre>
+
+      <h2 id="change">Change something</h2>
+      <ul>
+        <li>Put your own files in a directory, point <code>[content] dir</code> at it in a copy of the config, and rebuild. See <a href="configuration.html#content">content</a>.</li>
+        <li>Add your own handler as a module. See <a href="modules.html">Write a module</a>.</li>
+        <li>Try more cores with <code>--cores 4</code>. Each core gets its own runtime and network stack.</li>
+      </ul>
+
+      <h2 id="debug">Debug with gdb or lldb</h2>
+      <p><code>cargo xtask qemu --gdb 1234</code> starts QEMU halted with a gdb stub on port 1234. The comments at the top of <code>xtask/src/qemu.rs</code> explain how to attach LLDB or GDB to the kernel ELF.</p>
+
+      <h2 id="test">Run the tests</h2>
+      <pre><code>cargo test --workspace                                # host tests
+cargo test -p xtask --test qemu_smoke -- --nocapture  # boots images in QEMU</code></pre>
+      <p>Host tests cover most of the system: parsers, allocators, the ENA and ITS drivers against software models, the network stack, and the HTTP servers. The QEMU smoke test boots an image with 1 and 4 cores and checks the boot line, the DHCP lease, an HTTP/3 request and shutdown. It skips with a message when QEMU, the firmware or zig is missing.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="index.html"><span>Previous</span>All guides</a>
+        <a class="next" rel="next" href="deploy.html"><span>Next</span>Deploy to EC2</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

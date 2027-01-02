@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guides · QUACK</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="../architecture/index.html">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Guides">
+      <p>Guides</p>
+      <ol>
+        <li><a href="index.html" aria-current="page">All guides</a></li>
+        <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="deploy.html">Deploy to EC2</a></li>
+        <li><a href="configuration.html">Configuration</a></li>
+        <li><a href="modules.html">Write a module</a></li>
+        <li><a href="observability.html">Observability</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../architecture/index.html">Architecture</a></li>
+        <li><a href="../performance.html">Performance</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Guides</p>
+      <h1>Guides</h1>
+      <p class="lede">Task-oriented instructions, from a first local boot to a production deployment. Read them in order the first time.</p>
+      <ul class="cards">
+        <li><h3><a href="getting-started.html">Getting started</a></h3><p>Install the toolchain, build an image, boot it in QEMU and send it HTTP/3 requests.</p></li>
+        <li><h3><a href="deploy.html">Deploy to EC2</a></h3><p>Build for hardware, register an AMI, open the security group and launch.</p></li>
+        <li><h3><a href="configuration.html">Configuration</a></h3><p>Every <code>quack.toml</code> setting and build feature, with defaults.</p></li>
+        <li><h3><a href="modules.html">Write a module</a></h3><p>Add your own axum service to an image.</p></li>
+        <li><h3><a href="observability.html">Observability</a></h3><p>The serial console, the counters at <code>/_quack/stats</code>, and reading fault reports.</p></li>
+      </ul>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="../architecture/modules.html"><span>Previous</span>Service modules</a>
+        <a class="next" rel="next" href="getting-started.html"><span>Next</span>Getting started</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

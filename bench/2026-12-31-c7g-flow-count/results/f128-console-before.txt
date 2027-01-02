@@ -1,0 +1,116 @@
+UEFI firmware (version  built at 09:00:00 on Nov  1 2018)
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[0m[35m[40m[0m[37m[40mquack-boot: starting
+quack-boot: exiting boot services
+platform: ECAM 0x20000000 buses 0-255
+platform: 4 PCI function(s), timer 1050000000 Hz
+platform:   00:00.0 1d0f:0200 class 060000
+platform:   00:01.0 1d0f:8250 class 070003
+platform:   00:04.0 1d0f:8061 class 010802
+platform:   00:05.0 1d0f:ec20 class 020000
+ena: PCI 00:05.0 1d0f:ec20 rev 0x00 class 020000 (enabled): command 0x0016 status 0x0010
+ena:   BAR0 0x80086000+0x2000
+ena:   BAR1 0x80084000+0x2000
+ena:   BAR2 0x80000000+0x80000
+irq: madt its id 0 base 0x10080000
+irq: gicd typer 0x007a3003 lpis true idbits 16
+irq: core 0 gicr typer 0x0000000000000001 plpis true ctlr 0x0 enable_lpis false
+irq: iort segment 0 rid 0x0+65536 -> its 0 device 0x0
+irq: nic rid 0x28 segment 0 -> its 0 device id 0x28
+irq: its 0 typer 0x000000000001ef71
+irq: its 0 physical true itt 8 B event bits 16 device bits 16 pta false collection bits 16 coherent true
+irq: its baser0 0xf907000407e30600 (shareability 1)
+irq: its baser1 0xbc0700007c0f0600 (shareability 1)
+irq: its cbaser 0xb80000007881040f (queue allocated at 0x78810000)
+irq: core 0 gicr 0x10200000 ctlr before 0x0 propbaser 0x7675078f pendbaser 0x40010780 (shareability prop 1 pend 1)
+irq: its 0 ready, 4 pair(s), 5 vector(s), translater 0x10090040, lpi 8192..8195
+ena: probing 00:05.0 (1d0f:ec20), LLQ BAR mapped, config EnaConfig { queue_pairs: 4, queue_depth: 256, mtu: 9001, prefer_llq: true, msi_address: Some(269025344) }
+ena: device version 0.10, controller version 0.0.1 impl 0x1 (readless read answered in 0 ms)
+ena: CAPS 0x00003028: DMA width 48 bits, reset timeout 2000 ms, admin timeout 3000 ms, contiguous queues false; DEV_STS before reset 0x00000001 [ready]
+ena: reset: in progress after 0 ms, done after 0 ms; DEV_STS 0x00000001 [ready]
+ena: admin queue: AQ 0x7c0e1000 ACQ 0x76749000 AENQ 0x74764000, depth 32 (AENQ 16)
+ena: device attributes: impl 0x1 version 0xa, MAC 0a:ff:c8:d3:08:df, max MTU 9216, phys addr width 48, virt addr width 64, supported features 0x14305df6, capabilities 0x1f
+ena: queue limits (MAX_QUEUES_EXT): 4 pair(s), tx depth 1024, rx depth 8192
+ena: AENQ groups: supported 0xff, enabled 0x3
+ena: LLQ offer: 4 queue(s), depth 1024 (wide 512), header loc 0x1, entry size 0x5 (recommended 0x4), descs before header 0x2, stride 0x2, modes 0x0, version 1, accel supported 0x3 (dev burst 512 B, host burst 0 B)
+ena: LLQ: entry 256 B, 2 desc(s) before header, multiple descs per entry, max depth 512, accel enabled 0x3 (meta descriptor per packet yes, burst limit 2 entries)
+ena: MSI-X: capability at 0xb0, 8 vector(s), table BAR1+0x0, PBA BAR1+0x1f00; message control 0x8007 (enabled 1, function mask 0), all entries masked, message target 0x407e2a000, INTx off
+ena: MSI-X: entries 1..=4 routed to 0x10090040 and unmasked
+ena: MSI-X: entries 1..=4 routed to 0x10090040 before CREATE_CQ
+ena: RSS: device key (10 parts) 6d5a56da255b0ec24167253d43a38fb0d0ca2bcbae7b30b477cb2da38030f20c6a42b73bbeac01fa
+ena: RSS: hash function Toeplitz (supported 0x6)
+ena: RSS: hash input not configurable; device default fields
+ena: queue pair 0: MSI-X vector 0x1, tx SQ 0 CQ 0 depth 256 DeviceLlq (SQ db 0x10c0, CQ head db 0x0), rx SQ 0 CQ 1 depth 256 (SQ db 0x10c4, CQ head db 0x0, unmask 0x10c8)
+ena: queue pair 1: MSI-X vector 0x2, tx SQ 1 CQ 2 depth 256 DeviceLlq (SQ db 0x1100, CQ head db 0x0), rx SQ 1 CQ 3 depth 256 (SQ db 0x1104, CQ head db 0x0, unmask 0x1108)
+ena: queue pair 2: MSI-X vector 0x3, tx SQ 2 CQ 4 depth 256 DeviceLlq (SQ db 0x1140, CQ head db 0x0), rx SQ 2 CQ 5 depth 256 (SQ db 0x1144, CQ head db 0x0, unmask 0x1148)
+ena: queue pair 3: MSI-X vector 0x4, tx SQ 3 CQ 6 depth 256 DeviceLlq (SQ db 0x1180, CQ head db 0x0), rx SQ 3 CQ 7 depth 256 (SQ db 0x1184, CQ head db 0x0, unmask 0x1188)
+ena: MSI-X: PBA pending bits 0x00000001
+ena: RSS: hash function Toeplitz, indirection table 2^7 (device min 2^7 max 2^7 current 2^7)
+ena: MTU 9001 (configured 9001, device max 9216)
+ena: ready: MAC 0a:ff:c8:d3:08:df, MTU 9001, 4 queue pair(s), tx LLQ, RSS on
+ena: MSI-X: entries 1..=4 routed to 0x10090040 and unmasked
+irq: mode interrupt
+[0.607303] INFO ena: mac [0a, ff, c8, d3, 08, df], 4 queue pair(s) in use
+[0.608290] INFO app: 4 core(s) present, port 8443
+quack 0.1.0 booted, 0.608 s since reset
+its: self-test ok (core 0, test lpi 8256, 6 us)
+irq: core 0 interrupt (lpi 8192, event 1, self-test 6 us)
+executor: 4 core(s) running
+its: self-test ok (core 1, test lpi 8257, 8 us)
+irq: core 1 interrupt (lpi 8193, event 2, self-test 8 us)
+its: self-test ok (core 3, test lpi 8259, 6 us)
+irq: core 3 interrupt (lpi 8195, event 4, self-test 6 us)
+its: self-test ok (core 2, test lpi 8258, 5 us)
+irq: core 2 interrupt (lpi 8194, event 3, self-test 5 us)
+[0.615484] WARN net: net: dhcp: lease 172.31.4.238/20 router Some(172.31.0.1)
+[0.616748] INFO dhcp: lease 172.31.4.238/20 router Some(172.31.0.1)
+[0.617652] INFO net: core 0: address Some(172.31.4.238)
+[0.619040] INFO quic: core 0: listening on udp/8443
+[0.623476] INFO net: core 1: address Some(172.31.4.238)
+[0.623476] INFO net: core 2: address Some(172.31.4.238)
+[0.624832] INFO quic: core 1: listening on udp/8443
+[0.625572] INFO quic: core 2: listening on udp/8443
+[0.623476] INFO net: core 3: address Some(172.31.4.238)
+[0.627726] INFO quic: core 3: listening on udp/8443
+[3.970403] INFO quic: conn open peer=172.31.24.77:54028 open=1
+[4.011541] INFO quic: conn close peer=172.31.24.77:54028 duration_ms=40 reason=peer app=false code=0x0
+[5.701369] INFO quic: conn open peer=172.31.6.70:43368 open=1
+[5.701377] INFO quic: conn open peer=172.31.6.70:56289 open=1
+[5.701440] INFO quic: conn open peer=172.31.6.70:46146 open=1
+[5.702247] INFO quic: conn open peer=172.31.6.70:47667 open=2
+[5.703915] INFO quic: conn open peer=172.31.6.70:54425 open=2
+[5.701387] INFO quic: conn open peer=172.31.6.70:60778 open=1
+[5.703087] INFO quic: conn open peer=172.31.6.70:44171 open=2
+[5.705563] INFO quic: conn open peer=172.31.6.70:34857 open=3
+[5.706412] INFO quic: conn open peer=172.31.6.70:43765 open=2
+[5.708023] INFO quic: conn open peer=172.31.6.70:36468 open=3
+[5.708882] INFO quic: conn open peer=172.31.6.70:44341 open=3
+[5.710534] INFO quic: conn open peer=172.31.6.70:39473 open=4
+[5.710574] INFO quic: conn open peer=172.31.6.70:50706 open=4
+[5.712249] INFO quic: conn open peer=172.31.6.70:33149 open=5
+[5.713218] INFO quic: conn open peer=172.31.6.70:58377 open=6
+[5.717293] INFO quic: conn open peer=172.31.6.70:50359 open=7
+[10.609649] INFO net: core 0: polls 34246, net rx 70321 tx 130614, tcp 0; q0 rx 70321 drop 0 err 0, cq_head 70321 tail 5040, written 256/256, ready false, head 080d010c9e00bd00288cee6000000000, db 0x10c4; irq interrupt wakes 23 spurious 8 rearms 23/1 spin
+[10.611062] INFO net: core 1: polls 50405, net rx 40504 tx 75213, tcp 0; q1 rx 40504 drop 0 err 0, cq_head 40504 tail 40759, written 256/256, ready false, head 080d010c9600d5004dc32f3800000000, db 0x1104; irq interrupt wakes 687 spurious 284 rearms 687/8 
+[10.611076] INFO net: core 3: polls 5018, net rx 27966 tx 51894, tcp 0; q3 rx 27966 drop 0 err 0, cq_head 27966 tail 28221, written 256/256, ready false, head 080d010d9400aa00df0925d300000000, db 0x1184; irq interrupt wakes 2 spurious 1 rearms 2/0 spin 0/
+[10.611061] INFO net: core 2: polls 32288, net rx 42564 tx 79073, tcp 0; q2 rx 42564 drop 0 err 0, cq_head 42564 tail 42819, written 256/256, ready false, head 080d010c9600e900aef830ea00000000, db 0x1144; irq interrupt wakes 96 spurious 42 rearms 96/3 spi
+[10.665714] INFO quic: conn close peer=172.31.6.70:54425 duration_ms=4960 reason=peer app=true code=0x100
+[10.666672] INFO quic: conn close peer=172.31.6.70:36468 duration_ms=4956 reason=peer app=true code=0x100
+[10.666671] INFO quic: conn close peer=172.31.6.70:47667 duration_ms=4961 reason=peer app=true code=0x100
+[10.667657] INFO quic: conn close peer=172.31.6.70:34857 duration_ms=4959 reason=peer app=true code=0x100
+[10.668539] INFO quic: conn close peer=172.31.6.70:44171 duration_ms=4961 reason=peer app=true code=0x100
+[10.671656] INFO quic: conn close peer=172.31.6.70:46146 duration_ms=4967 reason=peer app=true code=0x100
+[10.672764] INFO quic: conn close peer=172.31.6.70:39473 duration_ms=4961 reason=peer app=true code=0x100
+[10.669956] INFO quic: conn close peer=172.31.6.70:43368 duration_ms=4967 reason=peer app=true code=0x100
+[10.666772] INFO quic: conn close peer=172.31.6.70:44341 duration_ms=4956 reason=peer app=true code=0x100
+[10.675566] INFO quic: conn close peer=172.31.6.70:56289 duration_ms=4972 reason=peer app=true code=0x100
+[10.678382] INFO quic: conn close peer=172.31.6.70:60778 duration_ms=4972 reason=peer app=true code=0x100
+[10.681180] INFO quic: conn close peer=172.31.6.70:33149 duration_ms=4968 reason=peer app=true code=0x100
+[10.682590] INFO quic: conn close peer=172.31.6.70:43765 duration_ms=4973 reason=peer app=true code=0x100
+[10.685007] INFO quic: conn close peer=172.31.6.70:50706 duration_ms=4972 reason=peer app=true code=0x100
+[10.686420] INFO quic: conn close peer=172.31.6.70:58377 duration_ms=4972 reason=peer app=true code=0x100
+[10.687830] INFO quic: conn close peer=172.31.6.70:50359 duration_ms=4969 reason=peer app=true code=0x100
+[20.611842] INFO net: core 2: polls 35165, net rx 42906 tx 79700, tcp 0; q2 rx 42906 drop 0 err 0, cq_head 42906 tail 43161, written 256/256, ready false, head 080d010d9e004000aef830ea00000000, db 0x1144; irq interrupt wakes 108 spurious 48 rearms 109/3 s
+[20.611845] INFO net: core 1: polls 54168, net rx 40904 tx 75952, tcp 0; q1 rx 40904 drop 0 err 0, cq_head 40904 tail 41159, written 256/256, ready false, head 080d010d9e0067004dc32f3800000000, db 0x1104; irq interrupt wakes 772 spurious 325 rearms 773/8 
+[20.611843] INFO net: core 0: polls 39789, net rx 71159 tx 132156, tcp 0; q0 rx 71159 drop 0 err 0, cq_head 71159 tail 5878, written 256/256, ready false, head 080d010d9e000500288cee6000000000, db 0x10c4; irq interrupt wakes 59 spurious 25 rearms 60/1 spi
+[20.611845] INFO net: core 3: polls 7663, net rx 28254 tx 52411, tcp 0; q3 rx 28254 drop 0 err 0, cq_head 28254 tail 28509, written 256/256, ready false, head 080d010c9a00ca0003fadf8300000000, db 0x1184; irq interrupt wakes 5 spurious 3 rearms 6/0 spin 3/
+

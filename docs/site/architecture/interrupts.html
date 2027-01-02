@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interrupts · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html" aria-current="page">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>Interrupts</h1>
+      <p class="lede">A busy core polls its queue and never needs an interrupt. An idle core should sleep, and wake the moment a packet arrives. QUACK gets there by routing each queue's MSI-X message through the GICv3 Interrupt Translation Service (ITS) to the core that owns the queue.</p>
+      <dl class="facts">
+        <dt>Crates</dt><dd><code>quack-kernel</code> (<code>irq.rs</code>, <code>its.rs</code>, <code>iort.rs</code>, <code>irqmode.rs</code>, <code>runtime.rs</code>), <code>quack-ena</code> (<code>msix.rs</code>)</dd>
+        <dt>Config</dt><dd><code>[net] interrupts = "auto"</code> (default) or <code>"off"</code></dd>
+        <dt>Related</dt><dd><a href="kernel.html#executors">Executors and the idle loop</a>, <a href="ena.html">ENA driver</a>, <a href="../guides/observability.html#irq">interrupt counters</a></dd>
+      </dl>
+
+      <h2 id="path">From packet to wake-up</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 250" role="img" aria-labelledby="irq-title irq-desc">
+          <title id="irq-title">MSI-X to LPI delivery</title>
+          <desc id="irq-desc">The ENA queue writes an MSI-X message with its event number to the ITS translation register. The ITS looks up the device by its PCI requester ID, translated through the ACPI IORT, finds the LPI and its target collection, and makes the LPI pending at the redistributor of the owning core. The core takes the interrupt, sets its wake flag, and its wfi sleep ends.</desc>
+          <defs>
+            <marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5e574c"/></marker>
+          </defs>
+          <a href="ena.html#rx"><rect class="box warm" x="10" y="40" width="150" height="90" rx="4"/><text class="title" x="22" y="64">ENA queue i</text><text class="small" x="22" y="86">RX completion</text><text class="small" x="22" y="102">MSI-X vector i + 1</text><text class="small" x="22" y="118">write EventID</text></a>
+          <rect class="box blue" x="200" y="40" width="190" height="90" rx="4"/><text class="title" x="212" y="64">GIC ITS</text><text class="small" x="212" y="86">DeviceID (from IORT)</text><text class="small" x="212" y="102">+ EventID → LPI,</text><text class="small" x="212" y="118">collection (target core)</text>
+          <rect class="box blue" x="430" y="40" width="170" height="90" rx="4"/><text class="title" x="442" y="64">Redistributor k</text><text class="small" x="442" y="86">LPI pending table</text><text class="small" x="442" y="102">signals core k</text>
+          <a href="kernel.html#executors"><rect class="box green" x="640" y="40" width="250" height="90" rx="4"/><text class="title" x="652" y="64">Core k</text><text class="small" x="652" y="86">IRQ vector: acknowledge, set wake flag</text><text class="small" x="652" y="102">wfi returns, park hook polls queue</text><text class="small" x="652" y="118">tokio runs the ready tasks</text></a>
+          <path class="edge" d="M160,85 H198" marker-end="url(#ai)"/>
+          <text class="small mono" x="163" y="78">MSI</text>
+          <path class="edge" d="M390,85 H428" marker-end="url(#ai)"/>
+          <path class="edge" d="M600,85 H638" marker-end="url(#ai)"/>
+          <text class="small" x="10" y="168">Set up once at boot:</text>
+          <text class="small" x="10" y="186">• the ITS device table, command queue and LPI configuration table (boot core)</text>
+          <text class="small" x="10" y="204">• MAPD for the ENA function; MAPC, MAPTI and INV for each core's queue (that core)</text>
+          <text class="small" x="10" y="222">• MSI-X table entries pointing at GITS_TRANSLATER, one vector per queue pair plus the admin vector</text>
+        </svg>
+      </figure>
+      <p>The ENA card has one MSI-X vector for its admin queue and one per I/O queue pair. Each queue's message goes to the ITS, which knows the card by its <em>DeviceID</em>. The DeviceID comes from the card's PCI requester ID, translated through the ACPI IORT table. The ITS maps each event to an LPI (a message-based interrupt) and a collection, and each collection targets one core's redistributor.</p>
+      <p>The interrupt handler does almost nothing: it acknowledges the LPI and sets the core's wake flag with an atomic store. All real work happens in the poll that follows, in normal code.</p>
+
+      <h2 id="bringup">Bring-up</h2>
+      <p>Interrupt setup runs in two steps, so that each core configures its own redistributor:</p>
+      <ol>
+        <li><strong>Boot core, before other cores start.</strong> Find the ITS in the ACPI MADT, look up the card's DeviceID in the IORT, allocate the ITS tables and the 64&nbsp;KiB command queue, allocate the LPI configuration table, set up the boot core's redistributor, and map the device with <code>MAPD</code>. The ENA driver then programs its MSI-X table with the ITS doorbell address.</li>
+        <li id="attach"><strong>Each core that owns a queue pair.</strong> With interrupts masked: set up the redistributor's tables and enable LPIs, then <code>MAPC</code> (this core's collection), <code>MAPTI</code> (the queue's event to its LPI), enable the LPI, and <code>INV</code>. Finally the core runs a self-test: it raises its own test LPI through the ITS with <code>INT</code> and waits to receive it.</li>
+      </ol>
+      <p>A core stays in interrupt mode only if its self-test succeeds. The ITS and IORT parsing, command encoding and table sizing are pure Rust, tested on the host against a software ITS.</p>
+
+      <h2 id="modes">Interrupt and poll modes</h2>
+      <p>With <code>interrupts = "auto"</code>, QUACK uses interrupts when every prerequisite holds and polls otherwise. It never breaks networking: each core decides on its own, and the console says why a core polls.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Console reason</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>disabled by config</code></td><td><code>[net] interrupts = "off"</code></td></tr>
+            <tr><td><code>nic has no interrupts</code></td><td>The device is polled only (virtio-net in QEMU)</td></tr>
+            <tr><td><code>no ITS in MADT</code></td><td>The ACPI MADT lists no GIC ITS</td></tr>
+            <tr><td><code>no LPI support</code></td><td>The GIC does not support LPIs</td></tr>
+            <tr><td><code>LPIs enabled by firmware</code></td><td>LPIs were already on, so their tables cannot be replaced</td></tr>
+            <tr><td><code>no IORT</code>, <code>no IORT mapping</code></td><td>No IORT table, or no entry for the card's requester ID</td></tr>
+            <tr><td><code>ITS init failed</code></td><td>Table setup or the device mapping failed</td></tr>
+            <tr><td><code>too few MSI-X vectors</code></td><td>The card has fewer vectors than queue pairs plus one</td></tr>
+            <tr><td><code>device rejected routing</code></td><td>The driver could not route the vectors</td></tr>
+            <tr><td><code>attach failed</code>, <code>self-test failed</code></td><td>One core failed to attach or did not receive its test LPI. Only that core polls.</td></tr>
+            <tr><td><code>lost interrupts</code></td><td>At run time, a core saw 16 timer wake-ups in a row that found work but no interrupt, and went back to polling</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="idle">Sleeping safely</h2>
+      <p>The hard part of interrupt-driven idle is the race between "I found no work" and "I am asleep". The park hook clears the wake flag before it polls the queue. It then masks interrupts, checks the flag, executes <code>wfi</code> and unmasks. An interrupt that arrives after the poll either sets the flag (and the core skips the sleep) or is pending when <code>wfi</code> runs (and <code>wfi</code> returns at once). A safety timer still wakes the core every 10&nbsp;ms, or every 1&nbsp;ms while connections are open, so a lost interrupt costs latency but never hangs a connection.</p>
+      <p>After a packet, an idle core spins for 10 to 50&nbsp;µs before it sleeps, since the next packet of a conversation usually follows quickly. Under sustained load the core keeps polling and takes no interrupts at all.</p>
+
+      <h2 id="qemu">In QEMU</h2>
+      <p>QEMU's virtio-net device is always polled, but the ITS setup and self-test still run. <code>cargo xtask qemu --its on|off</code> (default <code>on</code>) toggles the ITS on the <code>virt</code> machine, so both the <code>nic has no interrupts</code> and the <code>no ITS in MADT</code> paths can be exercised.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="heap.html"><span>Previous</span>Memory and heap</a>
+        <a class="next" rel="next" href="ena.html"><span>Next</span>ENA driver</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

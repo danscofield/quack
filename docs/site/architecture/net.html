@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Network stack · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html" aria-current="page">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>Network stack</h1>
+      <p class="lede">Each core runs its own IPv4 stack over its own queue pair. <a href="https://github.com/smoltcp-rs/smoltcp">smoltcp</a> handles Ethernet, ARP, DHCP, ICMP, UDP and TCP. Next to it, a direct path carries established QUIC traffic between the card's buffers and quiche without copying the payload.</p>
+      <dl class="facts">
+        <dt>Crate</dt><dd><code>quack-net</code> (<code>lib.rs</code>, <code>direct.rs</code>, <code>tcp_io.rs</code>), per-core glue in <code>quack-app/src/poller.rs</code></dd>
+        <dt>Protocols</dt><dd>Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP client</dd>
+        <dt>Related</dt><dd><a href="ena.html">ENA driver</a>, <a href="http3.html">HTTP/3 server</a>, <a href="../performance.html#zero-copy">zero-copy benchmark</a></dd>
+      </dl>
+
+      <h2 id="stack">The per-core stack</h2>
+      <p><code>NetStack</code> drives a smoltcp interface over any <code>NetDevice</code>: the ENA queue pair on EC2, virtio-net in QEMU, or an in-memory device in host tests. Every received frame is validated and counted before smoltcp sees it, and lands in exactly one of the <code>net_rx_*</code> counters: accepted, filtered (not for this host), or dropped with a reason such as an oversize frame or an IP fragment.</p>
+      <p>On top of smoltcp the crate offers an async UDP socket for the QUIC server and an async TCP listener and stream for the HTTPS server. Both implement the wake-up contract tokio expects, so the servers are ordinary async code.</p>
+
+      <h3 id="shared">What the cores share</h3>
+      <p>The machine has one IPv4 address but one stack per core, so two pieces of state cross cores:</p>
+      <ul>
+        <li><strong>The DHCP lease.</strong> Core 0 runs DHCP. The other cores adopt its lease.</li>
+        <li><strong>ARP replies.</strong> Every core sends its own ARP requests, but the card delivers each reply to one queue only. The core that receives a reply forwards a copy to the other cores' inboxes, so every core can resolve the gateway.</li>
+      </ul>
+
+      <h2 id="direct">The direct UDP path</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 360" role="img" aria-labelledby="zc-title zc-desc">
+          <title id="zc-title">Zero-copy receive and transmit</title>
+          <desc id="zc-desc">Receive: the card writes a frame into a receive buffer. If it is a short-header QUIC packet for a known connection, quiche decrypts it in that buffer and only the connection ID is queued for the QUIC task; the buffer is re-posted. Other packets are copied into smoltcp's UDP queue. Transmit: quiche writes an encrypted packet into a reserved transmit slot after 42 bytes of headroom, and the stack fills in the Ethernet, IPv4 and UDP headers and checksums in place before the doorbell.</desc>
+          <defs>
+            <marker id="az" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5e574c"/></marker>
+            <marker id="azg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d6848"/></marker>
+          </defs>
+          <text class="title" x="10" y="24">Receive</text>
+          <a href="ena.html#rx"><rect class="box warm" x="10" y="36" width="170" height="56" rx="3"/><text class="small" x="20" y="58">RX buffer (DMA)</text><text class="small" x="20" y="76">written by the card</text></a>
+          <rect class="box" x="220" y="36" width="190" height="56" rx="3"/><text class="small" x="230" y="58">frame checks, UDP port,</text><text class="small" x="230" y="76">QUIC short header, known CID?</text>
+          <a href="http3.html#direct"><rect class="box green" x="450" y="20" width="210" height="44" rx="3"/><text class="small" x="460" y="38">quiche decrypts in the buffer</text><text class="small" x="460" y="54">queue only the connection ID</text></a>
+          <rect class="box" x="450" y="76" width="210" height="44" rx="3"/><text class="small" x="460" y="94">copy into smoltcp UDP queue</text><text class="small" x="460" y="110">(handshakes, busy task, other)</text>
+          <a href="http3.html"><rect class="box" x="700" y="36" width="190" height="56" rx="3"/><text class="small" x="710" y="58">QUIC task reads the</text><text class="small" x="710" y="76">connection's new data</text></a>
+          <path class="edge" d="M180,64 H218" marker-end="url(#az)"/>
+          <path class="edge green" d="M410,56 L448,42" marker-end="url(#azg)"/>
+          <text class="small" x="414" y="38">yes</text>
+          <path class="edge" d="M410,74 L448,96" marker-end="url(#az)"/>
+          <text class="small" x="418" y="100">no</text>
+          <path class="edge green" d="M660,42 L698,56" marker-end="url(#azg)"/>
+          <path class="edge" d="M660,98 L698,74" marker-end="url(#az)"/>
+          <text class="small" x="10" y="144">The buffer is re-posted to the card before any HTTP handler runs.</text>
+
+          <text class="title" x="10" y="190">Transmit</text>
+          <rect class="box" x="10" y="204" width="170" height="56" rx="3"/><text class="small" x="20" y="226">quiche has a packet</text><text class="small" x="20" y="244">to send</text>
+          <a href="ena.html#tx"><rect class="box warm" x="220" y="204" width="190" height="56" rx="3"/><text class="small" x="230" y="226">reserve a TX slot</text><text class="small" x="230" y="244">on this core's queue</text></a>
+          <rect class="box plain" x="450" y="196" width="60" height="72" rx="2"/><text class="small" x="456" y="226">Eth/IP/</text><text class="small" x="456" y="242">UDP 42 B</text>
+          <rect class="box green" x="510" y="196" width="150" height="72" rx="2"/><text class="small" x="518" y="226">encrypted QUIC packet</text><text class="small" x="518" y="242">written by quiche</text>
+          <rect class="box" x="700" y="204" width="190" height="56" rx="3"/><text class="small" x="710" y="226">fill headers and</text><text class="small" x="710" y="244">checksums, doorbell</text>
+          <path class="edge" d="M180,232 H218" marker-end="url(#az)"/>
+          <path class="edge" d="M410,232 H448" marker-end="url(#az)"/>
+          <path class="edge" d="M660,232 H698" marker-end="url(#az)"/>
+          <text class="small" x="10" y="300">Falls back to the buffered path when the neighbor is unknown, the TX ring is full, or the route changed.</text>
+          <text class="small" x="10" y="318">With LLQ, the driver still copies the frame's first bytes into device memory, as the card requires.</text>
+        </svg>
+      </figure>
+      <p>A buffered UDP path, where smoltcp copies each datagram into and out of socket buffers, moves every payload byte twice per direction. The direct path removes those copies for the traffic that matters: established QUIC connections. It serves one bound UDP port per stack (the QUIC port).</p>
+
+      <h3 id="rx">Receive</h3>
+      <p>When the driver hands a frame to the stack, the stack checks whether it is a UDP datagram for the QUIC port carrying a short-header packet for a connection this core already knows. If so, quiche authenticates and decrypts it in the receive buffer, and only the connection ID is queued for the QUIC task. Everything else takes the buffered path through smoltcp: new connections and handshakes, packets that arrive while the QUIC task is busy with the same connection, and all non-QUIC traffic. No reference to a DMA buffer survives the call, so the driver can re-post the buffer right away.</p>
+
+      <h3 id="tx">Transmit</h3>
+      <p>To send, the stack reserves a transmit slot from the driver and gives quiche the space after 42 bytes of headroom for the Ethernet, IPv4 and UDP headers. quiche encrypts the packet straight into the slot. The stack then fills in the headers and checksums and the driver rings the doorbell. The stack keeps a small mirror of smoltcp's ARP entries and the lease's default gateway to address frames. A missing neighbor entry, a full transmit ring or a path change makes that datagram take the buffered path instead.</p>
+
+      <h3 id="measure">Measuring it</h3>
+      <p>The counters <code>net_udp_rx_direct</code> and <code>net_udp_tx_direct</code> count datagrams that bypassed socket buffering; <code>net_udp_{rx,tx}_direct_bytes</code> and <code>net_udp_{rx,tx}_buffered_bytes</code> count payload bytes on each path. The stack's copies per payload byte are <code>2 × buffered / (direct + buffered)</code>. In the c7g benchmark, 98 to 100% of payload bytes took the direct path. Building with <code>QUACK_KERNEL_FEATURES=buffered-quic</code> turns the direct path off for comparison.</p>
+
+      <h2 id="tcp">TCP</h2>
+      <p>TCP runs on smoltcp sockets, one per connection, with receive and transmit buffers sized by <code>[tcp] rx_buffer_bytes</code> and <code>tx_buffer_bytes</code>. Each core keeps a backlog of listening sockets on the TCP port, so several handshakes can be in flight. TCP is used only by the optional <a href="https.html">HTTPS server</a>.</p>
+
+      <h2 id="testing">Testing</h2>
+      <p>Host tests cover frame accounting, DHCP, UDP delivery and TCP over two stacks joined by a virtual wire with virtual time. <code>cargo test --release -p quack-net --test packet_path</code> checks that the steady-state UDP path makes no heap allocations with fixed card slots.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="ena.html"><span>Previous</span>ENA driver</a>
+        <a class="next" rel="next" href="http3.html"><span>Next</span>HTTP/3 server</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>
