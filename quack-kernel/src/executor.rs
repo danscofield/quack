@@ -157,6 +157,8 @@ pub struct IdleCounters {
     pub watchdog_hits: u64,
     /// Timer wake-ups.
     pub timer_wakes: u64,
+    /// Microseconds spent in `wfi`. The rest of the wall time the core was awake.
+    pub sleep_us: u64,
 }
 
 const REASONS: [FallbackReason; 13] = [
@@ -192,6 +194,7 @@ fn decode_mode(v: u8) -> IrqMode {
 /// Per-core idle state. All fields are atomics so the static is `Sync` and the LPI and timer
 /// handlers can set `armed` and `wake`. Everything else is touched only by the owning core.
 #[derive(Debug)]
+#[repr(align(128))]
 pub struct CoreIdle {
     window_us: AtomicU32,
     interval_us: AtomicU32,
@@ -215,6 +218,7 @@ pub struct CoreIdle {
     irq_spurious: AtomicU64,
     watchdog_hits: AtomicU64,
     timer_wakes: AtomicU64,
+    sleep_us: AtomicU64,
 }
 
 impl CoreIdle {
@@ -243,6 +247,7 @@ impl CoreIdle {
             irq_spurious: AtomicU64::new(0),
             watchdog_hits: AtomicU64::new(0),
             timer_wakes: AtomicU64::new(0),
+            sleep_us: AtomicU64::new(0),
         }
     }
 
@@ -283,6 +288,10 @@ impl CoreIdle {
         self.armed.store(false, Ordering::Relaxed);
         self.wake.store(true, Ordering::Release);
     }
+    /// Adds `us` microseconds spent asleep in `wfi`.
+    pub fn add_sleep_us(&self, us: u64) {
+        self.sleep_us.fetch_add(us, Ordering::Relaxed);
+    }
     /// Timer handler: sets the wake flag.
     pub fn on_timer(&self) {
         self.wake.store(true, Ordering::Release);
@@ -312,6 +321,7 @@ impl CoreIdle {
             irq_spurious: l(&self.irq_spurious),
             watchdog_hits: l(&self.watchdog_hits),
             timer_wakes: l(&self.timer_wakes),
+            sleep_us: l(&self.sleep_us),
         }
     }
 
@@ -418,6 +428,7 @@ pub fn idle_turn<E: IdleEnv>(st: &CoreIdle, env: &mut E) -> IdleOutcome {
 }
 
 /// Per-core idle state.
+// `CoreIdle` is 128-byte aligned, so each core's counters sit on their own cache lines.
 pub static IDLE: [CoreIdle; MAX_CORES] = [const { CoreIdle::new() }; MAX_CORES];
 
 /// Time of the next timer wakeup in microseconds: the earlier of
@@ -433,14 +444,17 @@ pub fn wake_deadline_us(now_us: u64, interval_us: u32, net_deadline_us: Option<u
 /// the task boundary.
 #[derive(Debug)]
 pub struct KernelSections {
-    depth: [AtomicU32; MAX_CORES],
+    // One cache line per core: every idle turn enters and leaves a section.
+    depth: [crate::percpu::CachePadded<AtomicU32>; MAX_CORES],
 }
 
 impl KernelSections {
     /// Creates a table with no active sections.
     #[must_use]
+    // The real table is the `KERNEL` static, which is built at compile time, not on a stack.
+    #[allow(clippy::large_stack_arrays)]
     pub const fn new() -> Self {
-        Self { depth: [const { AtomicU32::new(0) }; MAX_CORES] }
+        Self { depth: [const { crate::percpu::CachePadded::new(AtomicU32::new(0)) }; MAX_CORES] }
     }
     /// Enters a kernel section on `core`. Out-of-range ids are ignored.
     pub fn enter(&self, core: usize) {

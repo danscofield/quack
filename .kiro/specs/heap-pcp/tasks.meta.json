@@ -1,0 +1,585 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Add per-order and per-size counters to `quack-mem`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387412
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826408735
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826462998
+      }
+    ],
+    "1.2 Publish the profile counters through the stats path": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387449
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826475087
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826532334
+      }
+    ],
+    "2.1 Create the profile benchmark": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387477
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826415584
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826463211
+      }
+    ],
+    "2.2 Run the benchmark and record the decisions": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387504
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826549002
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826983945
+      }
+    ],
+    "3.1 Implement `TicketLock` and `CacheLock` and use the ticket lock for the buddy": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387533
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826481447
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826532746
+      }
+    ],
+    "4.1 Add `alloc_order` and `free_order` to `PageAllocator`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387642
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826998931
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827105826
+      }
+    ],
+    "4.2 Create `quack-mem/src/cache.rs`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387693
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827005341
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827106111
+      }
+    ],
+    "4.3 Integrate the cache into `Heap`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387718
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827120853
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827261067
+      }
+    ],
+    "4.4 Add panic safety and the checked IRQ rule": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387740
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827272556
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827433348
+      }
+    ],
+    "4.5 Count remote frees with owner tags": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387760
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827443198
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827594360
+      }
+    ],
+    "4.6 Wire the kernel": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387787
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827453020
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827594551
+      }
+    ],
+    "5. Checkpoint - Ticket lock and per-core cache build and pass host tests": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387817
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827607032
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827735010
+      }
+    ],
+    "6.1 Implement `drain_all` and `alloc_direct`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387841
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827747443
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827957282
+      }
+    ],
+    "6.2 Check the alloc-error hook and the shim path": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387865
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827967404
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828123208
+      }
+    ],
+    "7.1 Add the per-core counters and the accessors": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387892
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827973748
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828123634
+      }
+    ],
+    "7.2 Publish the counters and extend the heartbeat": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387915
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828137229
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828251624
+      }
+    ],
+    "8.1 Create `quack-mem/src/small.rs`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387942
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828144760
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828251886
+      }
+    ],
+    "8.2 Integrate the classes into `Heap`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826387967
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828273641
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828473236
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828703805
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828876929
+      }
+    ],
+    "9.1 Build the test harness": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388018
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828489958
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828877174
+      }
+    ],
+    "9.2 Write property test for live block validity": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388053
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828889221
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829195896
+      }
+    ],
+    "9.3 Write property test for drain recovery": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388076
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828894400
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829196849
+      }
+    ],
+    "9.4 Write property test for failure completeness": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388099
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828899218
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829197876
+      }
+    ],
+    "9.5 Write property test for the hysteresis bound": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388125
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828905194
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829198316
+      }
+    ],
+    "9.9 Write the multi-threaded stress test": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388147
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828914593
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829199011
+      }
+    ],
+    "10. Checkpoint - Host model tests pass": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388167
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829212139
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829474776
+      }
+    ],
+    "11.1 Create the measurement benchmark": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388192
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829493342
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829552675
+      }
+    ],
+    "11.2 Run the builds and record the results": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388210
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829567175
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798832095296
+      }
+    ],
+    "11.3 Record the decision on a finer-grained design": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388232
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798832108312
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798832202994
+      }
+    ],
+    "12.1 Add call-site sampling behind `heap-callsite`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388252
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798832210305
+      }
+    ],
+    "12.2 Run and report": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388274
+      },
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798832210638
+      }
+    ],
+    "13. Final checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826388299
+      }
+    ],
+    "1. Allocation profile counters in `heap-stats`": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826532381
+      }
+    ],
+    "3. Ticket lock": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826532780
+      }
+    ],
+    "2. Record the allocation profile on c7g": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798826984032
+      }
+    ],
+    "4. Per-core cache": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798827594582
+      }
+    ],
+    "6. Drain all and retry on every failure path": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828123248
+      }
+    ],
+    "7. Instrumentation and publication": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828251657
+      }
+    ],
+    "8. Small size classes (run only if the task 2.2 decision says yes)": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798828473276
+      }
+    ],
+    "9. Host model tests against a reference allocator": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798829199038
+      }
+    ],
+    "11. c7g measurement": [
+      {
+        "executionId": "e3a2d1ac-67cc-4356-9189-c88ea9a49093",
+        "chatSessionId": "sess_0290eb4a-a391-4f27-83af-650453ced798",
+        "timestamp": 1798832203104
+      }
+    ]
+  }
+}

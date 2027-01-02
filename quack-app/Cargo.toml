@@ -33,6 +33,12 @@ ena-probe = ["quack-kernel/ena-probe"]
 irq-selftest-advisory = ["quack-kernel/irq-selftest-advisory"]
 # Debug-only: see `quack_kernel` feature `irq-selftest-skip`.
 irq-selftest-skip = ["quack-kernel/irq-selftest-skip"]
+# Debug-only: see `quack_kernel` feature `heap-stats`.
+heap-stats = ["quack-kernel/heap-stats"]
+# Debug-only: see `quack_kernel` feature `heap-checks`.
+heap-checks = ["quack-kernel/heap-checks"]
+# Debug-only: see `quack_kernel` feature `small-classes`.
+small-classes = ["quack-kernel/small-classes"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false }

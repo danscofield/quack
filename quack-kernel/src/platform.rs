@@ -350,9 +350,33 @@ fn end_of_interrupt(intid: u32) {
     // SAFETY: ICC_EOIR1_EL1 (S3_0_C12_C12_1) completes the interrupt just acknowledged.
     unsafe { asm!("msr S3_0_C12_C12_1, {}", in(reg) u64::from(intid), options(nomem, nostack)) };
 }
+/// Per-core "inside `irq_entry`" flags, read by [`crate::irq::in_irq`] for the heap's
+/// IRQ-rule check. Only the owning core writes its slot.
+#[cfg(feature = "heap-checks")]
+pub(crate) static IN_IRQ: [AtomicBool; crate::percpu::MAX_CORES] =
+    [const { AtomicBool::new(false) }; crate::percpu::MAX_CORES];
+/// Sets the calling core's [`IN_IRQ`] flag until dropped.
+#[cfg(feature = "heap-checks")]
+struct IrqFlag(usize);
+#[cfg(feature = "heap-checks")]
+impl IrqFlag {
+    fn set() -> Self {
+        let core = crate::arch::current_core();
+        IN_IRQ[core].store(true, Ordering::Relaxed);
+        Self(core)
+    }
+}
+#[cfg(feature = "heap-checks")]
+impl Drop for IrqFlag {
+    fn drop(&mut self) {
+        IN_IRQ[self.0].store(false, Ordering::Relaxed);
+    }
+}
 /// Called from the IRQ vector with caller-saved state already saved.
 #[unsafe(no_mangle)]
 extern "C" fn irq_entry() {
+    #[cfg(feature = "heap-checks")]
+    let _in_irq = IrqFlag::set();
     loop {
         let id = acknowledge();
         let ged = state().and_then(|s| s.acpi.ged);

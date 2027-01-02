@@ -246,6 +246,7 @@ async fn serve(core: usize) {
         }
     };
     server.set_direct_udp(!cfg!(feature = "buffered-quic"));
+    server.set_core(&g.stats, core);
     poller::set_drain(core, server.drain_handle());
     let sock = match UdpSocket::bind(&stack, config::PORT) {
         Ok(s) => s,

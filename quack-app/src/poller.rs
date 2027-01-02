@@ -5,8 +5,11 @@
 use crate::app::{log, stats};
 use crate::device::CoreNic;
 use crate::stats::{
-    ENA_NAMES, IRQ_NAMES, LOG_DROPPED, Mirror, MirrorSet, NET_NAMES, ena_values, irq_heartbeat_suffix, irq_values, net_values,
+    CORE_NAMES, ENA_NAMES, HEAP_NAMES, IRQ_NAMES, core_values, LOG_DROPPED, Mirror, MirrorSet, NET_NAMES, ena_values, heap_heartbeat_suffix, heap_values, irq_heartbeat_suffix, irq_values, net_values,
 };
+#[cfg(feature = "heap-stats")]
+use crate::stats::{HEAP_PROFILE_NAMES, heap_profile_values};
+use quack_counters::{Counter, StatsRegistry};
 use quack_kernel::executor::IDLE;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
@@ -15,7 +18,7 @@ use core::cell::{RefCell, UnsafeCell};
 use core::net::Ipv4Addr;
 use core::sync::atomic::Ordering;
 use crate::drain::{DrainList, Drainable};
-use quack_kernel::percpu::MAX_CORES;
+use quack_kernel::percpu::{CachePadded, MAX_CORES};
 use quack_kernel::platform;
 use quack_kernel::runtime::NetPoller;
 use quack_net::{Instant, Lease, NetDevice, NetStack, SharedStack};
@@ -29,7 +32,8 @@ static LEASE: Mutex<Option<Lease>> = Mutex::new(None);
 /// reply to one queue only, while every core sends ARP requests of its own: without
 /// forwarding, a core whose replies land elsewhere never resolves a neighbor and cannot answer.
 type ArpInbox = Mutex<VecDeque<Arc<[u8]>>>;
-static ARP_INBOX: [ArpInbox; MAX_CORES] = [const { Mutex::new(VecDeque::new()) }; MAX_CORES];
+// Padded: every core locks its own inbox on every poll.
+static ARP_INBOX: [CachePadded<ArpInbox>; MAX_CORES] = [const { CachePadded::new(Mutex::new(VecDeque::new())) }; MAX_CORES];
 /// Replies kept per inbox; older ones are dropped (a core polls at least every millisecond).
 const ARP_INBOX_MAX: usize = 16;
 
@@ -55,7 +59,16 @@ pub struct CoreState {
     net: MirrorSet<15>,
     ena: MirrorSet<6>,
     irq: MirrorSet<11>,
+    /// This core's own counters (`core<N>_*`).
+    own: MirrorSet<10>,
+    /// Heap cache counters (`core<N>_heap_hits` and friends).
+    cache: MirrorSet<9>,
+    /// Allocation profile counters (`core<N>_heap_alloc_*`, `core<N>_heap_free_*`).
+    #[cfg(feature = "heap-stats")]
+    profile: MirrorSet<28>,
     log_dropped: Option<Mirror>,
+    /// Heap memory gauges, published by core 0 only (see [`HeapGauges`]).
+    gauges: Option<HeapGauges>,
     last_rx: u64,
     last_tx: u64,
     addr: Option<Ipv4Addr>,
@@ -112,8 +125,13 @@ pub fn install(core: usize, cores: usize, device: CoreNic) {
         net: MirrorSet::new(reg, &NET_NAMES),
         ena: MirrorSet::new(reg, &ENA_NAMES),
         irq: MirrorSet::new(reg, &IRQ_NAMES),
+        own: MirrorSet::per_core(reg, core, &CORE_NAMES),
+        cache: MirrorSet::per_core(reg, core, &HEAP_NAMES),
+        #[cfg(feature = "heap-stats")]
+        profile: MirrorSet::per_core(reg, core, &HEAP_PROFILE_NAMES),
         // The logger is shared, so only one core mirrors its counter.
         log_dropped: (core == 0).then(|| Mirror::new(reg, LOG_DROPPED)),
+        gauges: (core == 0).then(|| HeapGauges::new(reg)),
         last_rx: 0,
         last_tx: 0,
         addr: None,
@@ -160,6 +178,15 @@ impl CoreState {
         }
         let idle = IDLE[self.core].counters();
         self.irq.sync(irq_values(&idle));
+        let heap = quack_kernel::mm::HEAP.core_stats(self.core);
+        self.own.sync(core_values(&counters, &idle, &heap, platform::timer_freq()));
+        let cache = quack_kernel::mm::HEAP.cache_stats(self.core);
+        self.cache.sync(heap_values(&cache, platform::timer_freq()));
+        #[cfg(feature = "heap-stats")]
+        self.profile.sync(heap_profile_values(&quack_kernel::mm::HEAP.profile(self.core)));
+        if let Some(g) = &mut self.gauges {
+            g.publish(now_us);
+        }
         if let Some(m) = &mut self.log_dropped {
             m.sync(log().dropped_counter().load(Ordering::Relaxed));
         }
@@ -172,14 +199,15 @@ impl CoreState {
             log().info(
                 "net",
                 format_args!(
-                    "core {}: polls {}, net rx {} tx {}, tcp {}; {}{}",
+                    "core {}: polls {}, net rx {} tx {}, tcp {}; {}{}{}",
                     self.core,
                     self.polls,
                     counters.rx_frames,
                     counters.tx_frames,
                     self.drain.open_tcp(),
                     rx.as_deref().unwrap_or("no driver state"),
-                    irq_heartbeat_suffix(IDLE[self.core].mode(), &idle)
+                    irq_heartbeat_suffix(IDLE[self.core].mode(), &idle),
+                    heap_heartbeat_suffix(&cache)
                 ),
             );
         }
@@ -242,5 +270,42 @@ impl NetPoller for Poller {
     }
     fn arm_interrupt(&self, core: usize) {
         with_core(core, |st| st.stack.borrow_mut().device_mut().arm_irq());
+    }
+}
+
+/// Heap memory levels, published as gauges at most once a second. Reading the buddy's free
+/// bytes takes its lock, so this runs on core 0 only and not on every poll.
+struct HeapGauges {
+    managed: Counter,
+    used: Counter,
+    peak: Counter,
+    cached: Counter,
+    pooled: Counter,
+    next_us: u64,
+}
+impl HeapGauges {
+    fn new(reg: &StatsRegistry) -> Self {
+        Self {
+            managed: reg.register("heap_managed_bytes"),
+            used: reg.register("heap_buddy_used_bytes"),
+            peak: reg.register("heap_peak_used_bytes"),
+            cached: reg.register("heap_cached_bytes"),
+            pooled: reg.register("heap_pooled_bytes"),
+            next_us: 0,
+        }
+    }
+    fn publish(&mut self, now_us: u64) {
+        if now_us < self.next_us {
+            return;
+        }
+        self.next_us = now_us.saturating_add(1_000_000);
+        let heap = &quack_kernel::mm::HEAP;
+        let (managed, used, peak) = heap.buddy_usage();
+        let b = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+        self.managed.set(b(managed));
+        self.used.set(b(used));
+        self.peak.set(b(peak));
+        self.cached.set(b(heap.cached_bytes()));
+        self.pooled.set(b(heap.pooled_bytes()));
     }
 }

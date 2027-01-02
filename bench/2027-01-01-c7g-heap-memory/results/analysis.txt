@@ -1,0 +1,16 @@
+label        phase  |  used end  used max      peak |   cached   pooled |    req/s   (MiB except req/s)
+cache        idle0  |      49.8      49.8      49.9 |     0.05     0.00 |        0
+cache        small  |      98.7      98.8      99.3 |     0.08     0.00 |   186062
+cache        idle1  |      50.2      72.3      99.3 |     0.09     0.00 |        0
+cache        large  |      73.5      73.5      99.3 |     0.07     0.00 |     1311
+cache        idle2  |      50.2      50.2      99.3 |     0.09     0.00 |        0
+             managed 7800 MiB
+
+cache-small  idle0  |      50.0      50.0      50.0 |     0.05     0.01 |        0
+cache-small  small  |      98.2      98.4     100.1 |     0.08     0.06 |   206921
+cache-small  idle1  |      50.3      77.4     100.1 |     0.09     0.14 |        0
+cache-small  large  |      72.6      72.6     100.1 |     0.07     0.10 |     1303
+cache-small  idle2  |      50.3      50.3     100.1 |     0.10     0.14 |        0
+             managed 7800 MiB
+
+cache-small: pooled MiB during the small phase: 0.06 0.06 0.05 0.05 0.04 0.05 0.04 0.04 0.06 0.06 0.05 0.04 0.06 0.05 0.06 0.05 0.05 0.05 0.04 0.04 0.06

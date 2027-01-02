@@ -9,6 +9,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Debug-only: per-core lock statistics for the global heap (`Heap::core_stats`).
+heap-stats = []
+# Checks for release images: no cache path inside an interrupt handler, no reentry, and
+# validation of cached links before use. Failures call `CoreHooks::fatal`.
+heap-checks = []
+# 16 B and 32 B size classes carved from order-0 blocks (`small.rs`).
+small-classes = []
 [dependencies]
 
 [dev-dependencies]

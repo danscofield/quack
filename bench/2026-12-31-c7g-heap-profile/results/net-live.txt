@@ -1,0 +1,25 @@
+net live blocks = cumulative allocs - frees since boot, per core, at the end of each step; and window delta
+16 flows
+  o0: cumulative per core [250, 146, 170, 146] total 712; window delta [4, -2, 23, -25]
+  o1: cumulative per core [13, 11, 22, 11] total 57; window delta [0, 0, 11, -11]
+  o2: cumulative per core [23, 13, 14, 14] total 64; window delta [0, 0, 1, -1]
+  o3: cumulative per core [12, 7, 16, 7] total 42; window delta [0, 0, 9, -9]
+  o4: cumulative per core [12, 12, 18, 11] total 53; window delta [0, 0, 6, -6]
+128 flows
+  o0: cumulative per core [254, 145, 185, 168] total 752; window delta [-20, -1, 39, 22]
+  o1: cumulative per core [13, 11, 37, 22] total 83; window delta [-11, 0, 26, 11]
+  o2: cumulative per core [23, 13, 49, 15] total 100; window delta [-1, 0, 36, 1]
+  o3: cumulative per core [12, 7, 27, 16] total 62; window delta [-9, 0, 20, 9]
+  o4: cumulative per core [12, 12, 25, 17] total 66; window delta [-6, 0, 13, 6]
+512 flows
+  o0: cumulative per core [496, 319, 381, 524] total 1720; window delta [242, 174, 212, 380]
+  o1: cumulative per core [150, 113, 167, 239] total 669; window delta [137, 102, 145, 228]
+  o2: cumulative per core [176, 136, 205, 287] total 804; window delta [153, 123, 191, 273]
+  o3: cumulative per core [116, 89, 133, 192] total 530; window delta [104, 82, 117, 185]
+  o4: cumulative per core [91, 68, 94, 136] total 389; window delta [79, 56, 76, 125]
+768 flows
+  o0: cumulative per core [2284, 2653, 2198, 1211] total 8346; window delta [2020, 2510, 2058, 1046]
+  o1: cumulative per core [1136, 1447, 1170, 635] total 4388; window delta [1123, 1436, 1159, 613]
+  o2: cumulative per core [1198, 1554, 1252, 696] total 4700; window delta [1175, 1541, 1239, 681]
+  o3: cumulative per core [950, 1177, 971, 537] total 3635; window delta [938, 1170, 964, 521]
+  o4: cumulative per core [643, 832, 666, 336] total 2477; window delta [631, 820, 654, 319]

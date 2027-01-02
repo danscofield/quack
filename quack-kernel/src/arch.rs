@@ -267,6 +267,21 @@ pub(crate) fn current_core() -> usize {
     }
 }
 
+/// The dense core id once `setup_core` has stored `TPIDR_EL1` and set `PerCpu::online`, else `None`.
+///
+/// Unlike [`current_core`], a core that has not finished `setup_core` gets `None`, so its early
+/// allocations go to the buddy instead of sharing core 0's cache.
+pub(crate) fn online_core() -> Option<usize> {
+    let p: usize;
+    // SAFETY: reading TPIDR_EL1 has no side effects.
+    unsafe { asm!("mrs {}, tpidr_el1", out(reg) p, options(nomem, nostack, preserves_flags)) };
+    if p == 0 {
+        return None;
+    }
+    // SAFETY: `setup_core` stores a pointer to a `'static` `PerCpu`.
+    let slot = unsafe { &*(p as *const crate::percpu::PerCpu) };
+    slot.online.load(core::sync::atomic::Ordering::Acquire).then_some(slot.id)
+}
 fn setup_core(id: usize) {
     let mpidr: u64;
     // SAFETY: reading MPIDR_EL1 has no side effects.

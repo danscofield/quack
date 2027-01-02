@@ -1,0 +1,379 @@
+peer=172.31.14.6:44815 open=171
+[79.623186] INFO quic: conn open peer=172.31.14.6:38018 open=180
+[79.624274] INFO quic: conn open peer=172.31.14.6:38808 open=186
+[79.624022] INFO quic: conn open peer=172.31.14.6:36803 open=172
+[79.624327] INFO quic: conn open peer=172.31.14.6:59124 open=183
+[79.627784] INFO quic: conn open peer=172.31.14.6:51282 open=173
+[79.627855] INFO quic: conn open peer=172.31.14.6:49042 open=181
+[79.628689] INFO quic: conn open peer=172.31.14.6:58867 open=174
+[79.630398] INFO quic: conn open peer=172.31.14.6:56886 open=182
+[79.630526] INFO quic: conn open peer=172.31.14.6:59513 open=184
+[79.631473] INFO quic: conn open peer=172.31.14.6:54005 open=175
+[79.632137] INFO quic: conn open peer=172.31.14.6:49386 open=183
+[79.633136] INFO quic: conn open peer=172.31.14.6:52146 open=176
+[79.632253] INFO quic: conn open peer=172.31.14.6:57419 open=185
+[79.634887] INFO quic: conn open peer=172.31.14.6:43302 open=177
+[79.635762] INFO quic: conn open peer=172.31.14.6:36670 open=186
+[79.636621] INFO quic: conn open peer=172.31.14.6:59615 open=178
+[79.635851] INFO quic: conn open peer=172.31.14.6:39774 open=184
+[79.638356] INFO quic: conn open peer=172.31.14.6:50475 open=179
+[79.639387] INFO quic: conn open peer=172.31.14.6:37463 open=187
+[80.595612] INFO net: core 0: polls 36534, net rx 334729 tx 620071, tcp 0; q0 rx 334729 drop 0 err 0, cq_head 334729 tail 7304, written 256/256, ready true, head 080d010c9a00e7007cb0f34400000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms 229/3
+[80.599192] INFO net: core 1: polls 30732, net rx 326992 tx 605910, tcp 0; q1 rx 326992 drop 0 err 0, cq_head 326992 tail 65103, written 256/256, ready true, head 080d010c9400ec00e9bdbcf900000000, db 0x1044; irq interrupt wakes 38 spurious 15 rearms 38/0 
+[80.599810] INFO net: core 2: polls 34493, net rx 326935 tx 605739, tcp 0; q2 rx 326935 drop 0 err 0, cq_head 326935 tail 65046, written 256/256, ready true, head 080d010c9a005400d27ed0a700000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 83/1 
+[80.599758] INFO net: core 3: polls 27570, net rx 331229 tx 613624, tcp 0; q3 rx 331229 drop 0 err 0, cq_head 331229 tail 3804, written 256/256, ready true, head 080d010c9a003d00cf93786400000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 95/0 s
+[82.621051] INFO quic: conn close peer=172.31.14.6:44815 duration_ms=2997 reason=peer app=false code=0xc
+[82.622513] INFO quic: conn close peer=172.31.14.6:36803 duration_ms=2995 reason=peer app=false code=0xc
+[82.626061] INFO quic: conn close peer=172.31.14.6:51282 duration_ms=2997 reason=peer app=false code=0xc
+[82.627492] INFO quic: conn close peer=172.31.14.6:58867 duration_ms=2997 reason=peer app=false code=0xc
+[82.629137] INFO quic: conn close peer=172.31.14.6:54005 duration_ms=2996 reason=peer app=false code=0xc
+[82.629387] INFO quic: conn close peer=172.31.14.6:59513 duration_ms=2997 reason=peer app=false code=0xc
+[82.630931] INFO quic: conn close peer=172.31.14.6:52146 duration_ms=2996 reason=peer app=false code=0xc
+[82.632010] INFO quic: conn close peer=172.31.14.6:57419 duration_ms=2996 reason=peer app=false code=0xc
+[82.634025] INFO quic: conn close peer=172.31.14.6:43302 duration_ms=2997 reason=peer app=false code=0xc
+[82.636452] INFO quic: conn close peer=172.31.14.6:50475 duration_ms=2996 reason=peer app=false code=0xc
+[82.640427] INFO quic: conn close peer=172.31.14.6:56137 duration_ms=2997 reason=peer app=false code=0xc
+[82.641071] INFO quic: conn close peer=172.31.14.6:50778 duration_ms=2998 reason=peer app=false code=0xc
+[82.641885] INFO quic: conn close peer=172.31.14.6:46303 duration_ms=2998 reason=peer app=false code=0xc
+[82.643286] INFO quic: conn close peer=172.31.14.6:53225 duration_ms=3000 reason=peer app=false code=0xc
+[82.651740] INFO quic: conn close peer=172.31.2.107:43102 duration_ms=2998 reason=peer app=false code=0xc
+[82.652228] INFO quic: conn close peer=172.31.2.107:41292 duration_ms=2997 reason=peer app=false code=0xc
+[82.651876] INFO quic: conn close peer=172.31.2.107:34359 duration_ms=2998 reason=peer app=false code=0xc
+[82.655951] INFO quic: conn close peer=172.31.2.107:40003 duration_ms=2997 reason=peer app=false code=0xc
+[82.654478] INFO quic: conn close peer=172.31.2.107:58959 duration_ms=2997 reason=peer app=false code=0xc
+[82.655227] INFO quic: conn close peer=172.31.2.107:58618 duration_ms=2999 reason=peer app=false code=0xc
+[83.648688] INFO quic: conn open peer=172.31.24.77:59204 open=198
+[83.717862] INFO quic: conn close peer=172.31.24.77:59204 duration_ms=68 reason=peer app=false code=0x0
+[90.596310] INFO net: core 0: polls 45396, net rx 901867 tx 1673779, tcp 0; q0 rx 901867 drop 0 err 0, cq_head 901867 tail 50154, written 256/256, ready true, head 080d010d9c00a500f0f5dd0d00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms 229
+[90.600058] INFO net: core 1: polls 39433, net rx 877313 tx 1627883, tcp 0; q1 rx 877313 drop 0 err 0, cq_head 877313 tail 25600, written 256/256, ready true, head 080d010c9b009f0085191c1900000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 40/0
+[90.600201] INFO net: core 2: polls 43089, net rx 877079 tx 1627918, tcp 0; q2 rx 877079 drop 0 err 0, cq_head 877079 tail 25366, written 256/256, ready true, head 080d010d9600fe00daa2dd3400000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 83/1
+[90.600102] INFO net: core 3: polls 36296, net rx 889693 tx 1651248, tcp 0; q3 rx 889693 drop 0 err 0, cq_head 889693 tail 37980, written 256/256, ready true, head 080d010c9c00e500f7412cee00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 95/0
+[97.723206] INFO quic: conn open peer=172.31.24.77:40941 open=195
+[97.792939] INFO quic: conn close peer=172.31.24.77:40941 duration_ms=68 reason=peer app=false code=0x0
+[100.597186] INFO net: core 0: polls 54248, net rx 1468395 tx 2726493, tcp 0; q0 rx 1468395 drop 0 err 0, cq_head 1468395 tail 26858, written 256/256, ready true, head 080d010c9c00690094060c1200000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms
+[100.600630] INFO net: core 1: polls 47994, net rx 1425217 tx 2646019, tcp 0; q1 rx 1425217 drop 0 err 0, cq_head 1425217 tail 49216, written 256/256, ready true, head 080d010c54005d00316a280200000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 
+[100.600676] INFO net: core 2: polls 51647, net rx 1424791 tx 2645687, tcp 0; q2 rx 1424791 drop 0 err 0, cq_head 1424791 tail 48790, written 256/256, ready true, head 080d010c9c009b008ec21d2500000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[100.600707] INFO net: core 3: polls 44990, net rx 1446109 tx 2685236, tcp 0; q3 rx 1446109 drop 0 err 0, cq_head 1446109 tail 4572, written 256/256, ready true, head 080d010d9c002e00ebe2874300000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 9
+[110.597900] INFO net: core 0: polls 63139, net rx 2037380 tx 3783725, tcp 0; q0 rx 2037380 drop 0 err 0, cq_head 2037380 tail 6019, written 256/256, ready true, head 080d010d9e00ad001c317f5c00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms 
+[110.600958] INFO net: core 1: polls 56614, net rx 1976897 tx 3671115, tcp 0; q1 rx 1976897 drop 0 err 0, cq_head 1976897 tail 11072, written 256/256, ready true, head 080d010d5400d50075eed6ca00000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 
+[110.600861] INFO net: core 3: polls 53737, net rx 2005917 tx 3725312, tcp 0; q3 rx 2005917 drop 0 err 0, cq_head 2005917 tail 40092, written 256/256, ready true, head 080d010c960021009b0b70ac00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 
+[110.601090] INFO net: core 2: polls 60262, net rx 1976143 tx 3670169, tcp 0; q2 rx 1976143 drop 0 err 0, cq_head 1976143 tail 10318, written 256/256, ready true, head 080d010c9e00910026c84f8f00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[111.261052] INFO quic: conn open peer=172.31.24.77:35042 open=179
+[111.315817] INFO quic: conn close peer=172.31.24.77:35042 duration_ms=53 reason=peer app=false code=0x0
+[120.598311] INFO net: core 0: polls 72027, net rx 2606168 tx 4840545, tcp 0; q0 rx 2606168 drop 0 err 0, cq_head 2606168 tail 50519, written 256/256, ready true, head 080d010d9e006c005cf384a700000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms
+[120.601853] INFO net: core 3: polls 62485, net rx 2565789 tx 4765688, tcp 0; q3 rx 2565789 drop 0 err 0, cq_head 2565789 tail 10140, written 256/256, ready true, head 080d010d9e004500ff11645300000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 
+[120.602026] INFO net: core 1: polls 65233, net rx 2528513 tx 4696065, tcp 0; q1 rx 2528513 drop 0 err 0, cq_head 2528513 tail 38400, written 256/256, ready true, head 080d010c9e002500a5874db000000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 
+[120.601992] INFO net: core 2: polls 68876, net rx 2527431 tx 4694585, tcp 0; q2 rx 2527431 drop 0 err 0, cq_head 2527431 tail 37318, written 256/256, ready true, head 080d010d9e00ba006e6ecd7700000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[125.448432] INFO quic: conn open peer=172.31.24.77:34501 open=195
+[125.507422] INFO quic: conn close peer=172.31.24.77:34501 duration_ms=58 reason=peer app=false code=0x0
+[130.598642] INFO net: core 0: polls 80907, net rx 3174488 tx 5896447, tcp 0; q0 rx 3174488 drop 0 err 0, cq_head 3174488 tail 29015, written 256/256, ready true, head 080d010d9600350000fd5ddb00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms
+[130.602004] INFO net: core 2: polls 77468, net rx 3077319 tx 5716270, tcp 0; q2 rx 3077319 drop 0 err 0, cq_head 3077319 tail 62918, written 256/256, ready true, head 080d010d9e00b500e605566500000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[130.602497] INFO net: core 1: polls 73833, net rx 3078913 tx 5718703, tcp 0; q1 rx 3078913 drop 0 err 0, cq_head 3078913 tail 64512, written 256/256, ready true, head 080d010c9e00f800f9d2fe4c00000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 
+[130.602372] INFO net: core 3: polls 71227, net rx 3125277 tx 5805228, tcp 0; q3 rx 3125277 drop 0 err 0, cq_head 3125277 tail 45340, written 256/256, ready true, head 080d010d9e0083002338810b00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 
+[139.965678] INFO quic: conn open peer=172.31.24.77:38004 open=200
+[140.072401] INFO quic: conn close peer=172.31.24.77:38004 duration_ms=105 reason=peer app=false code=0x0
+[140.599430] INFO net: core 0: polls 89799, net rx 3743576 tx 6953796, tcp 0; q0 rx 3743576 drop 0 err 0, cq_head 3743576 tail 8279, written 256/256, ready true, head 080d010c9e006a0068ea69fd00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms 
+[140.602852] INFO net: core 1: polls 82449, net rx 3630337 tx 6743295, tcp 0; q1 rx 3630337 drop 0 err 0, cq_head 3630337 tail 26112, written 256/256, ready true, head 080d010c9e0020006997d9f100000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 
+[140.603180] INFO net: core 3: polls 79974, net rx 3685085 tx 6845303, tcp 0; q3 rx 3685085 drop 0 err 0, cq_head 3685085 tail 15324, written 256/256, ready true, head 080d010d9600a4008379245f00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 
+[140.603157] INFO net: core 2: polls 86090, net rx 3629127 tx 6741594, tcp 0; q2 rx 3629127 drop 0 err 0, cq_head 3629127 tail 24902, written 256/256, ready true, head 080d010d9e00d300e2a71d8e00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[150.599983] INFO net: core 0: polls 98686, net rx 4312342 tx 8010612, tcp 0; q0 rx 4312342 drop 0 err 0, cq_head 4312342 tail 52757, written 256/256, ready true, head 080d010c9f003b0070fa3f1c00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearms
+[150.603226] INFO net: core 2: polls 94695, net rx 4179847 tx 7764930, tcp 0; q2 rx 4179847 drop 0 err 0, cq_head 4179847 tail 51334, written 256/256, ready true, head 080d010c9e0026007a8bc80800000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[150.603035] INFO net: core 1: polls 91058, net rx 4181313 tx 7766977, tcp 0; q1 rx 4181313 drop 0 err 0, cq_head 4181313 tail 52800, written 256/256, ready true, head 080d010c9e001900a147044900000000, db 0x1044; irq interrupt wakes 40 spurious 16 rearms 
+[150.604128] INFO net: core 3: polls 88724, net rx 4245085 tx 7885829, tcp 0; q3 rx 4245085 drop 0 err 0, cq_head 4245085 tail 51036, written 256/256, ready true, head 080d010d9e001300cb3b53e100000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 
+[154.984349] INFO quic: conn open peer=172.31.24.77:37446 open=198
+[155.064533] INFO quic: conn close peer=172.31.24.77:37446 duration_ms=79 reason=peer app=false code=0x0
+[160.600961] INFO net: core 0: polls 107543, net rx 4879190 tx 9063830, tcp 0; q0 rx 4879190 drop 0 err 0, cq_head 4879190 tail 29781, written 256/256, ready true, head 080d010c9e00ca00ac61752400000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearm
+[160.603042] INFO net: core 1: polls 99682, net rx 4729185 tx 8784522, tcp 0; q1 rx 4729185 drop 0 err 0, cq_head 4729185 tail 10848, written 256/256, ready true, head 080d010c9e004800b15b205d00000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearms 
+[160.604457] INFO net: core 3: polls 97432, net rx 4802397 tx 8921409, tcp 0; q3 rx 4802397 drop 0 err 0, cq_head 4802397 tail 18524, written 256/256, ready true, head 080d010c96000f003fa8225a00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms 
+[160.604248] INFO net: core 2: polls 103265, net rx 4728327 tx 8783922, tcp 0; q2 rx 4728327 drop 0 err 0, cq_head 4728327 tail 9990, written 256/256, ready true, head 080d010d9e00ec003e60bfea00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms 
+[168.851263] INFO quic: conn open peer=172.31.24.77:53073 open=200
+[168.919482] INFO quic: conn close peer=172.31.24.77:53073 duration_ms=67 reason=peer app=false code=0x0
+[170.601938] INFO net: core 0: polls 116414, net rx 5446934 tx 10118718, tcp 0; q0 rx 5446934 drop 0 err 0, cq_head 5446934 tail 7701, written 256/256, ready true, head 080d010c9f005800240d6cea00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearm
+[170.604368] INFO net: core 2: polls 111863, net rx 5278599 tx 9806380, tcp 0; q2 rx 5278599 drop 0 err 0, cq_head 5278599 tail 35974, written 256/256, ready true, head 080d010c9e004d008204945300000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearms
+[170.603660] INFO net: core 1: polls 108280, net rx 5279457 tx 9807134, tcp 0; q1 rx 5279457 drop 0 err 0, cq_head 5279457 tail 36832, written 256/256, ready true, head 080d010d9e00e400118a2fac00000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearms
+[170.605470] INFO net: core 3: polls 106161, net rx 5361053 tx 9959468, tcp 0; q3 rx 5361053 drop 0 err 0, cq_head 5361053 tail 52892, written 256/256, ready true, head 080d010c9e00e600776610ca00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms
+[180.602318] INFO net: core 0: polls 125292, net rx 6015126 tx 11174558, tcp 0; q0 rx 6015126 drop 0 err 0, cq_head 6015126 tail 51605, written 256/256, ready true, head 080d010d9e00b10028347d8d00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rear
+[180.605655] INFO net: core 3: polls 114897, net rx 5920157 tx 10998314, tcp 0; q3 rx 5920157 drop 0 err 0, cq_head 5920157 tail 22172, written 256/256, ready true, head 080d010c9e00d800239613f400000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[180.604520] INFO net: core 2: polls 120470, net rx 5829447 tx 10829848, tcp 0; q2 rx 5829447 drop 0 err 0, cq_head 5829447 tail 62534, written 256/256, ready true, head 080d010c9e00af0036d9892900000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[180.604622] INFO net: core 1: polls 116882, net rx 5829985 tx 10830078, tcp 0; q1 rx 5829985 drop 0 err 0, cq_head 5829985 tail 63072, written 256/256, ready true, head 080d010c9e00f6007525c4fb00000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearm
+[181.431081] INFO quic: conn open peer=172.31.24.77:58898 open=198
+[181.487866] INFO quic: conn close peer=172.31.24.77:58898 duration_ms=55 reason=peer app=false code=0x0
+[190.602947] INFO net: core 0: polls 134174, net rx 6583572 tx 12230860, tcp 0; q0 rx 6583572 drop 0 err 0, cq_head 6583572 tail 30227, written 256/256, ready true, head 080d010c9e00d60000fd5ddb00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rear
+[190.604730] INFO net: core 1: polls 125481, net rx 6380321 tx 11852575, tcp 0; q1 rx 6380321 drop 0 err 0, cq_head 6380321 tail 23584, written 256/256, ready true, head 080d010c9e00250099830d3200000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearm
+[190.604810] INFO net: core 2: polls 129077, net rx 6380295 tx 11853232, tcp 0; q2 rx 6380295 drop 0 err 0, cq_head 6380295 tail 23558, written 256/256, ready true, head 080d010c9e00fb007628c1b000000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[190.606568] INFO net: core 3: polls 123651, net rx 6480413 tx 12039216, tcp 0; q3 rx 6480413 drop 0 err 0, cq_head 6480413 tail 58140, written 256/256, ready true, head 080d010d96000d009b80ded400000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[195.380635] INFO quic: conn open peer=172.31.24.77:47584 open=198
+[195.437705] INFO quic: conn close peer=172.31.24.77:47584 duration_ms=56 reason=peer app=false code=0x0
+[200.603012] INFO net: core 0: polls 143052, net rx 7151764 tx 13286578, tcp 0; q0 rx 7151764 drop 0 err 0, cq_head 7151764 tail 8595, written 256/256, ready true, head 080d010d9e0043003006953700000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearm
+[200.605122] INFO net: core 1: polls 134082, net rx 6930785 tx 12875270, tcp 0; q1 rx 6930785 drop 0 err 0, cq_head 6930785 tail 49760, written 256/256, ready true, head 080d010c9e008b000df39b0900000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearm
+[200.605726] INFO net: core 2: polls 137681, net rx 6930951 tx 12876416, tcp 0; q2 rx 6930951 drop 0 err 0, cq_head 6930951 tail 49926, written 256/256, ready true, head 080d010d9e009200da5d2caf00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[200.606576] INFO net: core 3: polls 132388, net rx 7039581 tx 13078168, tcp 0; q3 rx 7039581 drop 0 err 0, cq_head 7039581 tail 27484, written 256/256, ready true, head 080d010d960089003329fc3300000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[209.604360] INFO quic: conn open peer=172.31.24.77:55110 open=198
+[209.661355] INFO quic: conn close peer=172.31.24.77:55110 duration_ms=56 reason=peer app=false code=0x0
+[210.603348] INFO net: core 0: polls 151930, net rx 7719747 tx 14341831, tcp 0; q0 rx 7719747 drop 0 err 0, cq_head 7719747 tail 52290, written 256/256, ready true, head 080d010c9e007a0020353fde00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rear
+[210.605910] INFO net: core 2: polls 146277, net rx 7481073 tx 13898694, tcp 0; q2 rx 7481073 drop 0 err 0, cq_head 7481073 tail 10224, written 256/256, ready true, head 080d010d9e00e0003ab679f600000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[210.605812] INFO net: core 1: polls 142678, net rx 7480879 tx 13897465, tcp 0; q1 rx 7480879 drop 0 err 0, cq_head 7480879 tail 10030, written 256/256, ready true, head 080d010d9e00db00e1526b8200000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearm
+[210.607320] INFO net: core 3: polls 141122, net rx 7598549 tx 14116686, tcp 0; q3 rx 7598549 drop 0 err 0, cq_head 7598549 tail 62164, written 256/256, ready true, head 080d010c9e007e008b3fe30700000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[220.603955] INFO net: core 0: polls 160792, net rx 8286915 tx 15395705, tcp 0; q0 rx 8286915 drop 0 err 0, cq_head 8286915 tail 29634, written 256/256, ready true, head 080d010d9f00fd0048ee490100000000, db 0x1004; irq interrupt wakes 229 spurious 98 rear
+[220.606174] INFO net: core 1: polls 151262, net rx 8030255 tx 14918187, tcp 0; q1 rx 8030255 drop 0 err 0, cq_head 8030255 tail 35118, written 256/256, ready true, head 080d010d96009f001900781900000000, db 0x1044; irq interrupt wakes 42 spurious 17 rearm
+[220.607875] INFO net: core 3: polls 149835, net rx 8156181 tx 15152934, tcp 0; q3 rx 8156181 drop 0 err 0, cq_head 8156181 tail 29972, written 256/256, ready true, head 080d010d9e004800179441ed00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[220.606237] INFO net: core 2: polls 154869, net rx 8030961 tx 14920354, tcp 0; q2 rx 8030961 drop 0 err 0, cq_head 8030961 tail 35824, written 256/256, ready true, head 080d010d9e0036008a0fb66e00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[224.497288] INFO quic: conn open peer=172.31.24.77:56931 open=198
+[224.569730] INFO quic: conn close peer=172.31.24.77:56931 duration_ms=71 reason=peer app=false code=0x0
+[230.604018] INFO net: core 0: polls 169668, net rx 8854979 tx 16451129, tcp 0; q0 rx 8854979 drop 0 err 0, cq_head 8854979 tail 7874, written 256/256, ready true, head 080d010c9e003c0000a1679300000000, db 0x1004; irq interrupt wakes 229 spurious 98 rearm
+[230.606901] INFO net: core 2: polls 163457, net rx 8580593 tx 15941598, tcp 0; q2 rx 8580593 drop 0 err 0, cq_head 8580593 tail 61168, written 256/256, ready true, head 080d010c9f002500e2c8fd2e00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[230.606598] INFO net: core 1: polls 159912, net rx 8580089 tx 15939327, tcp 0; q1 rx 8580089 drop 0 err 0, cq_head 8580089 tail 60664, written 256/256, ready true, head 080d010c54000f004102aa6500000000, db 0x1044; irq interrupt wakes 44 spurious 18 rearm
+[230.608877] INFO net: core 3: polls 158570, net rx 8715221 tx 16191652, tcp 0; q3 rx 8715221 drop 0 err 0, cq_head 8715221 tail 64724, written 256/256, ready true, head 080d010c9e00d000334c7cfd00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[238.893777] INFO quic: conn open peer=172.31.24.77:48310 open=198
+[238.960784] INFO quic: conn close peer=172.31.24.77:48310 duration_ms=66 reason=peer app=false code=0x0
+[240.605012] INFO net: core 0: polls 178545, net rx 9423107 tx 17506703, tcp 0; q0 rx 9423107 drop 0 err 0, cq_head 9423107 tail 51714, written 256/256, ready true, head 080d010c56007a0090a9a54b00000000, db 0x1004; irq interrupt wakes 229 spurious 98 rear
+[240.607026] INFO net: core 1: polls 168501, net rx 9129785 tx 16960638, tcp 0; q1 rx 9129785 drop 0 err 0, cq_head 9129785 tail 20536, written 256/256, ready true, head 080d010c9e005b0089fac06200000000, db 0x1044; irq interrupt wakes 44 spurious 18 rearm
+[240.608905] INFO net: core 3: polls 167305, net rx 9274261 tx 17230414, tcp 0; q3 rx 9274261 drop 0 err 0, cq_head 9274261 tail 33940, written 256/256, ready true, head 080d010c9e006800db05c9ae00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearm
+[240.607185] INFO net: core 2: polls 172054, net rx 9130801 tx 16963920, tcp 0; q2 rx 9130801 drop 0 err 0, cq_head 9130801 tail 21552, written 256/256, ready true, head 080d010c5600d300ce3355bc00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[250.606077] INFO net: core 0: polls 187433, net rx 9991939 tx 18563547, tcp 0; q0 rx 9991939 drop 0 err 0, cq_head 9991939 tail 30722, written 256/256, ready true, head 080d010c9e0006003422921600000000, db 0x1004; irq interrupt wakes 229 spurious 98 rear
+[250.609392] INFO net: core 3: polls 176051, net rx 9834005 tx 18270488, tcp 0; q3 rx 9834005 drop 0 err 0, cq_head 9834005 tail 3860, written 256/256, ready true, head 080d010d9e00ab00db9f036500000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rearms
+[250.607940] INFO net: core 1: polls 177111, net rx 9680825 tx 17984592, tcp 0; q1 rx 9680825 drop 0 err 0, cq_head 9680825 tail 47288, written 256/256, ready true, head 080d010c9e0027003127cd6700000000, db 0x1044; irq interrupt wakes 44 spurious 18 rearm
+[250.607810] INFO net: core 2: polls 180668, net rx 9682097 tx 17988234, tcp 0; q2 rx 9682097 drop 0 err 0, cq_head 9682097 tail 48560, written 256/256, ready true, head 080d010d9e001900e6196bfa00000000, db 0x1084; irq interrupt wakes 83 spurious 37 rearm
+[252.986400] INFO quic: conn open peer=172.31.24.77:48673 open=200
+[253.053580] INFO quic: conn close peer=172.31.24.77:48673 duration_ms=66 reason=peer app=false code=0x0
+[260.606501] INFO net: core 0: polls 196324, net rx 10560963 tx 19620935, tcp 0; q0 rx 10560963 drop 0 err 0, cq_head 10560963 tail 9922, written 256/256, ready true, head 080d010c9e00e9003ce8abfe00000000, db 0x1004; irq interrupt wakes 229 spurious 98 re
+[260.609949] INFO net: core 3: polls 184803, net rx 10394133 tx 19311229, tcp 0; q3 rx 10394133 drop 0 err 0, cq_head 10394133 tail 39700, written 256/256, ready true, head 080d010d9e00b1008b5d5a8b00000000, db 0x10c4; irq interrupt wakes 95 spurious 46 re
+[260.608811] INFO net: core 2: polls 189289, net rx 10233841 tx 19013402, tcp 0; q2 rx 10233841 drop 0 err 0, cq_head 10233841 tail 10480, written 256/256, ready true, head 080d010c9e00bc004eeca14100000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[260.608159] INFO net: core 1: polls 185731, net rx 10232505 tx 19009858, tcp 0; q1 rx 10232505 drop 0 err 0, cq_head 10232505 tail 9144, written 256/256, ready true, head 080d010d9e0088008954e90300000000, db 0x1044; irq interrupt wakes 44 spurious 18 rea
+[267.364170] INFO quic: conn open peer=172.31.24.77:35770 open=179
+[267.421941] INFO quic: conn close peer=172.31.24.77:35770 duration_ms=56 reason=peer app=false code=0x0
+[270.607384] INFO net: core 0: polls 205206, net rx 11129409 tx 20677177, tcp 0; q0 rx 11129409 drop 0 err 0, cq_head 11129409 tail 54080, written 256/256, ready true, head 080d010d9e001600e0aec78c00000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[270.610745] INFO net: core 3: polls 193554, net rx 10954197 tx 20351859, tcp 0; q3 rx 10954197 drop 0 err 0, cq_head 10954197 tail 9940, written 256/256, ready true, head 080d010c9e00fe003bee4ee300000000, db 0x10c4; irq interrupt wakes 95 spurious 46 rea
+[270.608866] INFO net: core 1: polls 194337, net rx 10783289 tx 20033316, tcp 0; q1 rx 10783289 drop 0 err 0, cq_head 10783289 tail 35640, written 256/256, ready true, head 080d010d9e00e6003159f2ea00000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[270.608880] INFO net: core 2: polls 197902, net rx 10785073 tx 20037732, tcp 0; q2 rx 10785073 drop 0 err 0, cq_head 10785073 tail 37424, written 256/256, ready true, head 080d010c9e00ed005e02446800000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[280.607857] INFO net: core 0: polls 214055, net rx 11695669 tx 21729345, tcp 0; q0 rx 11695669 drop 0 err 0, cq_head 11695669 tail 30516, written 256/256, ready true, head 080d010d9f00330018935d3d00000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[280.610965] INFO net: core 3: polls 202254, net rx 11510997 tx 21386421, tcp 0; q3 rx 11510997 drop 0 err 0, cq_head 11510997 tail 42452, written 256/256, ready true, head 080d010d9e0089004f7f846500000000, db 0x10c4; irq interrupt wakes 95 spurious 46 re
+[280.609121] INFO net: core 2: polls 206465, net rx 11333105 tx 21055948, tcp 0; q2 rx 11333105 drop 0 err 0, cq_head 11333105 tail 61168, written 256/256, ready true, head 080d010c5400980076562c2900000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[280.609041] INFO net: core 1: polls 202896, net rx 11331065 tx 21051142, tcp 0; q1 rx 11331065 drop 0 err 0, cq_head 11331065 tail 59128, written 256/256, ready true, head 080d010c9e00a3002dec04b600000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[281.205162] INFO quic: conn open peer=172.31.24.77:51944 open=179
+[281.392943] INFO quic: conn close peer=172.31.24.77:51944 duration_ms=186 reason=peer app=false code=0x0
+[290.608707] INFO net: core 0: polls 222946, net rx 12264693 tx 22786584, tcp 0; q0 rx 12264693 drop 0 err 0, cq_head 12264693 tail 9716, written 256/256, ready true, head 080d010d9e000a00c8fd449b00000000, db 0x1004; irq interrupt wakes 229 spurious 98 re
+[290.611284] INFO net: core 3: polls 211011, net rx 12071445 tx 22427777, tcp 0; q3 rx 12071445 drop 0 err 0, cq_head 12071445 tail 13076, written 256/256, ready true, head 080d010d9e0040002747852000000000, db 0x10c4; irq interrupt wakes 95 spurious 46 re
+[290.609388] INFO net: core 1: polls 211505, net rx 11882041 tx 22074950, tcp 0; q1 rx 11882041 drop 0 err 0, cq_head 11882041 tail 20280, written 256/256, ready true, head 080d010d9e005a00a90cf3b700000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[290.610108] INFO net: core 2: polls 215084, net rx 11884721 tx 22080840, tcp 0; q2 rx 11884721 drop 0 err 0, cq_head 11884721 tail 22960, written 256/256, ready true, head 080d010d56009d004a7d59c800000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[296.072755] INFO quic: conn open peer=172.31.24.77:60752 open=200
+[296.147111] INFO quic: conn close peer=172.31.24.77:60752 duration_ms=73 reason=peer app=false code=0x0
+[300.609448] INFO net: core 0: polls 231826, net rx 12832999 tx 23842382, tcp 0; q0 rx 12832999 drop 0 err 0, cq_head 12832999 tail 53734, written 256/256, ready true, head 080d010d9e009e009863f52900000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[300.611987] INFO net: core 3: polls 220064, net rx 12630684 tx 23466445, tcp 0; q3 rx 12630684 drop 0 err 0, cq_head 12630684 tail 48027, written 256/256, ready true, head 080d010d9e009c00574a878900000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[300.609972] INFO net: core 1: polls 220101, net rx 12432185 tx 23097184, tcp 0; q1 rx 12432185 drop 0 err 0, cq_head 12432185 tail 46136, written 256/256, ready true, head 080d010c9e00080009bf97de00000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[300.610743] INFO net: core 2: polls 223679, net rx 12434801 tx 23102964, tcp 0; q2 rx 12434801 drop 0 err 0, cq_head 12434801 tail 48752, written 256/256, ready true, head 080d010c9e004e0002af56c700000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[310.052577] INFO quic: conn open peer=172.31.24.77:41328 open=179
+[310.108955] INFO quic: conn close peer=172.31.24.77:41328 duration_ms=55 reason=peer app=false code=0x0
+[310.609579] INFO net: core 0: polls 240707, net rx 13401353 tx 24898419, tcp 0; q0 rx 13401353 drop 0 err 0, cq_head 13401353 tail 32264, written 256/256, ready true, head 080d010c96006400cc58363200000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[310.612643] INFO net: core 3: polls 228809, net rx 13190364 tx 24506431, tcp 0; q3 rx 13190364 drop 0 err 0, cq_head 13190364 tail 17883, written 256/256, ready true, head 080d010d5400650037b2df4a00000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[310.611225] INFO net: core 2: polls 232279, net rx 12985201 tx 24125724, tcp 0; q2 rx 12985201 drop 0 err 0, cq_head 12985201 tail 9328, written 256/256, ready true, head 080d010c9e00fa005e02446800000000, db 0x1084; irq interrupt wakes 83 spurious 37 rea
+[310.610208] INFO net: core 1: polls 228698, net rx 12982393 tx 24119450, tcp 0; q1 rx 12982393 drop 0 err 0, cq_head 12982393 tail 6520, written 256/256, ready true, head 080d010d9e0005009188fd1b00000000, db 0x1044; irq interrupt wakes 44 spurious 18 rea
+[320.609709] INFO net: core 0: polls 249595, net rx 13970154 tx 25955289, tcp 0; q0 rx 13970154 drop 0 err 0, cq_head 13970154 tail 11241, written 256/256, ready true, head 080d010d960088008c00d51600000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[320.611041] INFO net: core 1: polls 237301, net rx 13532974 tx 25142522, tcp 0; q1 rx 13532974 drop 0 err 0, cq_head 13532974 tail 32813, written 256/256, ready true, head 080d010c960095008954e90300000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[320.612109] INFO net: core 2: polls 240886, net rx 13536049 tx 25149326, tcp 0; q2 rx 13536049 drop 0 err 0, cq_head 13536049 tail 35888, written 256/256, ready true, head 080d010c9e007f007a163b8100000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[320.613476] INFO net: core 3: polls 237560, net rx 13750411 tx 25546949, tcp 0; q3 rx 13750411 drop 0 err 0, cq_head 13750411 tail 53642, written 256/256, ready true, head 080d010d9e009500b7d20fef00000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[323.832886] INFO quic: conn open peer=172.31.24.77:35512 open=195
+[323.903044] INFO quic: conn close peer=172.31.24.77:35512 duration_ms=69 reason=peer app=false code=0x0
+[330.610088] INFO net: core 0: polls 258477, net rx 14538602 tx 27011482, tcp 0; q0 rx 14538602 drop 0 err 0, cq_head 14538602 tail 55401, written 256/256, ready true, head 080d010c9e00b9006494460f00000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[330.613098] INFO net: core 2: polls 249495, net rx 14087025 tx 26173053, tcp 0; q2 rx 14087025 drop 0 err 0, cq_head 14087025 tail 62576, written 256/256, ready true, head 080d010c9600a7001639351900000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[330.614478] INFO net: core 3: polls 246303, net rx 14309963 tx 26586583, tcp 0; q3 rx 14309963 drop 0 err 0, cq_head 14309963 tail 23370, written 256/256, ready true, head 080d010d9e000100c75418a000000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[330.611069] INFO net: core 1: polls 245910, net rx 14083950 tx 26166302, tcp 0; q1 rx 14083950 drop 0 err 0, cq_head 14083950 tail 59501, written 256/256, ready true, head 080d010c9e00b3000d38893800000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[337.995849] INFO quic: conn open peer=172.31.24.77:49838 open=195
+[338.065276] INFO quic: conn close peer=172.31.24.77:49838 duration_ms=68 reason=peer app=false code=0x0
+[340.610470] INFO net: core 0: polls 267324, net rx 15104774 tx 28063238, tcp 0; q0 rx 15104774 drop 0 err 0, cq_head 15104774 tail 31749, written 256/256, ready true, head 080d010c9f00590070fa3f1c00000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[340.613293] INFO net: core 2: polls 258052, net rx 14634673 tx 27190674, tcp 0; q2 rx 14634673 drop 0 err 0, cq_head 14634673 tail 20400, written 256/256, ready true, head 080d010d9e00b4009e6cffdb00000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[340.615079] INFO net: core 3: polls 254998, net rx 14866443 tx 27620655, tcp 0; q3 rx 14866443 drop 0 err 0, cq_head 14866443 tail 55562, written 256/256, ready true, head 080d010d9e00ed00379dea2900000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[340.611412] INFO net: core 1: polls 254461, net rx 14631214 tx 27183126, tcp 0; q1 rx 14631214 drop 0 err 0, cq_head 14631214 tail 16941, written 256/256, ready true, head 080d010c9e00cf00a90c21a300000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[350.445178] INFO quic: conn open peer=172.31.24.77:39841 open=200
+[350.538483] INFO quic: conn close peer=172.31.24.77:39841 duration_ms=92 reason=peer app=false code=0x0
+[350.610685] INFO net: core 0: polls 276222, net rx 15674246 tx 29121248, tcp 0; q0 rx 15674246 drop 0 err 0, cq_head 15674246 tail 11397, written 256/256, ready true, head 080d010c9e00db009c16f8e600000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[350.613291] INFO net: core 2: polls 266677, net rx 15186673 tx 28216268, tcp 0; q2 rx 15186673 drop 0 err 0, cq_head 15186673 tail 48112, written 256/256, ready true, head 080d010d96002400e66adf4f00000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[350.615686] INFO net: core 3: polls 263753, net rx 15426763 tx 28661738, tcp 0; q3 rx 15426763 drop 0 err 0, cq_head 15426763 tail 26058, written 256/256, ready true, head 080d010d9e005300fba2228100000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[350.611451] INFO net: core 1: polls 263077, net rx 15182638 tx 28207808, tcp 0; q1 rx 15182638 drop 0 err 0, cq_head 15182638 tail 44077, written 256/256, ready true, head 080d010c9e00a200b50bc30100000000, db 0x1044; irq interrupt wakes 44 spurious 18 re
+[360.611146] INFO net: core 0: polls 285100, net rx 16242438 tx 30176996, tcp 0; q0 rx 16242438 drop 0 err 0, cq_head 16242438 tail 55301, written 256/256, ready true, head 080d010c9e009500f0f5dd0d00000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[360.614060] INFO net: core 2: polls 275275, net rx 15736945 tx 29238654, tcp 0; q2 rx 15736945 drop 0 err 0, cq_head 15736945 tail 8560, written 256/256, ready true, head 080d010d9e009f005a0e26e200000000, db 0x1084; irq interrupt wakes 83 spurious 37 rea
+[360.616726] INFO net: core 3: polls 272483, net rx 15985483 tx 29699878, tcp 0; q3 rx 15985483 drop 0 err 0, cq_head 15985483 tail 60490, written 256/256, ready true, head 080d010c9e00ad00db05c9ae00000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[360.612335] INFO net: core 1: polls 271668, net rx 15732462 tx 29229342, tcp 0; q1 rx 15732462 drop 0 err 0, cq_head 15732462 tail 4077, written 256/256, ready true, head 080d010d9e00d7003dd5a7bb00000000, db 0x1044; irq interrupt wakes 44 spurious 18 rea
+[365.275926] INFO quic: conn open peer=172.31.24.77:44472 open=198
+[365.350848] INFO quic: conn close peer=172.31.24.77:44472 duration_ms=73 reason=peer app=false code=0x0
+[370.611961] INFO net: core 0: polls 293971, net rx 16810182 tx 31231978, tcp 0; q0 rx 16810182 drop 0 err 0, cq_head 16810182 tail 33221, written 256/256, ready true, head 080d010d9e003f00d819c1dc00000000, db 0x1004; irq interrupt wakes 229 spurious 98 r
+[370.613181] INFO net: core 1: polls 280677, net rx 16281226 tx 30248425, tcp 0; q1 rx 16281226 drop 0 err 0, cq_head 16281226 tail 28553, written 256/256, ready true, head 080d010d56003500f1554b4b00000000, db 0x1044; irq interrupt wakes 75 spurious 32 re
+[370.615091] INFO net: core 2: polls 283861, net rx 16286449 tx 30259576, tcp 0; q2 rx 16286449 drop 0 err 0, cq_head 16286449 tail 33776, written 256/256, ready true, head 080d010d9e001c0052e6a15100000000, db 0x1084; irq interrupt wakes 83 spurious 37 re
+[370.616798] INFO net: core 3: polls 281214, net rx 16544267 tx 30737904, tcp 0; q3 rx 16544267 drop 0 err 0, cq_head 16544267 tail 29450, written 256/256, ready true, head 080d010d9e009800572fd55300000000, db 0x10c4; irq interrupt wakes 99 spurious 48 re
+[374.592573] INFO quic: conn close peer=172.31.14.6:33228 duration_ms=298947 reason=peer app=true code=0x100
+[374.593469] INFO quic: conn close peer=172.31.14.6:34293 duration_ms=298953 reason=peer app=true code=0x100
+[374.594107] INFO quic: conn close peer=172.31.14.6:58232 duration_ms=298957 reason=peer app=true code=0x100
+[374.594033] INFO quic: conn close peer=172.31.14.6:58487 duration_ms=299954 reason=peer app=true code=0x100
+[374.597063] INFO quic: conn close peer=172.31.14.6:41975 duration_ms=299954 reason=peer app=true code=0x100
+[374.598543] INFO quic: conn close peer=172.31.14.6:52278 duration_ms=298949 reason=peer app=true code=0x100
+[374.595600] INFO quic: conn close peer=172.31.14.6:49783 duration_ms=299949 reason=peer app=true code=0x100
+[374.601464] INFO quic: conn close peer=172.31.14.6:35128 duration_ms=299956 reason=peer app=true code=0x100
+[374.600011] INFO quic: conn close peer=172.31.14.6:49987 duration_ms=298966 reason=peer app=true code=0x100
+[374.602922] INFO quic: conn close peer=172.31.14.6:45534 duration_ms=298954 reason=peer app=true code=0x100
+[374.605859] INFO quic: conn close peer=172.31.14.6:34358 duration_ms=299973 reason=peer app=true code=0x100
+[374.604399] INFO quic: conn close peer=172.31.14.6:60524 duration_ms=299968 reason=peer app=true code=0x100
+[374.608785] INFO quic: conn close peer=172.31.14.6:53834 duration_ms=298969 reason=peer app=true code=0x100
+[374.610257] INFO quic: conn close peer=172.31.14.6:42579 duration_ms=298972 reason=peer app=true code=0x100
+[374.611714] INFO quic: conn close peer=172.31.14.6:58105 duration_ms=298953 reason=peer app=true code=0x100
+[374.613184] INFO quic: conn close peer=172.31.14.6:43047 duration_ms=298961 reason=peer app=true code=0x100
+[374.593915] INFO quic: conn close peer=172.31.14.6:48128 duration_ms=298945 reason=peer app=true code=0x100
+[374.614644] INFO quic: conn close peer=172.31.14.6:59052 duration_ms=298982 reason=peer app=true code=0x100
+[374.607910] INFO quic: conn close peer=172.31.14.6:51994 duration_ms=298965 reason=peer app=true code=0x100
+[374.616109] INFO quic: conn close peer=172.31.14.6:43439 duration_ms=298942 reason=peer app=true code=0x100
+[374.642601] INFO quic: conn close peer=172.31.2.107:58493 duration_ms=299974 reason=peer app=true code=0x100
+[374.706601] INFO quic: conn close peer=172.31.2.107:42768 duration_ms=297042 reason=peer app=true code=0x100
+[380.612688] INFO net: core 0: polls 307223, net rx 17036519 tx 31653214, tcp 0; q0 rx 17036519 drop 0 err 0, cq_head 17036519 tail 62950, written 256/256, ready false, head 080d010c9f006c00e45d3d1700000000, db 0x1004; irq interrupt wakes 638 spurious 290
+[380.613686] INFO net: core 1: polls 294337, net rx 16500439 tx 30656088, tcp 0; q1 rx 16500439 drop 0 err 0, cq_head 16500439 tail 51158, written 256/256, ready false, head 080d010c9f004400edc5e81a00000000, db 0x1044; irq interrupt wakes 543 spurious 238
+[380.615680] INFO net: core 2: polls 297906, net rx 16505560 tx 30667431, tcp 0; q2 rx 16505560 drop 0 err 0, cq_head 16505560 tail 56279, written 256/256, ready false, head 080d010c9f002a00ba46d1e200000000, db 0x1084; irq interrupt wakes 524 spurious 240
+[380.616682] INFO net: core 3: polls 294873, net rx 16766507 tx 31151660, tcp 0; q3 rx 16766507 drop 0 err 0, cq_head 16766507 tail 55082, written 256/256, ready false, head 080d010c9f009a00dfcfe03900000000, db 0x10c4; irq interrupt wakes 568 spurious 266
+[387.739562] INFO quic: conn open peer=172.31.24.77:38801 open=79
+[387.776778] INFO quic: conn close peer=172.31.24.77:38801 duration_ms=36 reason=peer app=false code=0x0
+[390.612817] INFO net: core 0: polls 319055, net rx 17036527 tx 31653534, tcp 0; q0 rx 17036527 drop 0 err 0, cq_head 17036527 tail 62958, written 256/256, ready false, head 080d010c9600be000c2a0b8000000000, db 0x1004; irq interrupt wakes 871 spurious 391
+[390.615811] INFO net: core 2: polls 310277, net rx 16505571 tx 30667799, tcp 0; q2 rx 16505571 drop 0 err 0, cq_head 16505571 tail 56290, written 256/256, ready false, head 080d010c9f003200ce3355bc00000000, db 0x1084; irq interrupt wakes 801 spurious 362
+[390.613819] INFO net: core 1: polls 305713, net rx 16500449 tx 30656288, tcp 0; q1 rx 16500449 drop 0 err 0, cq_head 16500449 tail 51168, written 256/256, ready false, head 080d010c9f00a30099df377a00000000, db 0x1044; irq interrupt wakes 708 spurious 307
+[390.616815] INFO net: core 3: polls 307078, net rx 16766507 tx 31152038, tcp 0; q3 rx 16766507 drop 0 err 0, cq_head 16766507 tail 55082, written 256/256, ready false, head 080d010c9f009a00dfcfe03900000000, db 0x10c4; irq interrupt wakes 840 spurious 381
+[400.612944] INFO net: core 0: polls 329055, net rx 17036527 tx 31653534, tcp 0; q0 rx 17036527 drop 0 err 0, cq_head 17036527 tail 62958, written 256/256, ready false, head 080d010c9600be000c2a0b8000000000, db 0x1004; irq interrupt wakes 871 spurious 391
+[400.613947] INFO net: core 1: polls 316160, net rx 16500456 tx 30656336, tcp 0; q1 rx 16500456 drop 0 err 0, cq_head 16500456 tail 51175, written 256/256, ready false, head 080d010c9f00e600cd40bd6e00000000, db 0x1044; irq interrupt wakes 757 spurious 328
+[400.616942] INFO net: core 3: polls 317086, net rx 16766507 tx 31152040, tcp 0; q3 rx 16766507 drop 0 err 0, cq_head 16766507 tail 55082, written 256/256, ready false, head 080d010c9f009a00dfcfe03900000000, db 0x10c4; irq interrupt wakes 842 spurious 382
+[400.615940] INFO net: core 2: polls 320277, net rx 16505571 tx 30667799, tcp 0; q2 rx 16505571 drop 0 err 0, cq_head 16505571 tail 56290, written 256/256, ready false, head 080d010c9f003200ce3355bc00000000, db 0x1084; irq interrupt wakes 801 spurious 362
+[401.685016] INFO quic: conn open peer=172.31.24.77:58767 open=96
+[401.722958] INFO quic: conn close peer=172.31.24.77:58767 duration_ms=37 reason=peer app=false code=0x0
+[404.580999] INFO quic: conn close peer=172.31.14.6:58890 duration_ms=326941 reason=idle_timeout
+[404.580998] INFO quic: conn close peer=172.31.14.6:39053 duration_ms=324940 reason=idle_timeout
+[404.584022] INFO quic: conn close peer=172.31.14.6:47180 duration_ms=326925 reason=idle_timeout
+[404.584026] INFO quic: conn close peer=172.31.14.6:60009 duration_ms=326934 reason=idle_timeout
+[404.585447] INFO quic: conn close peer=172.31.14.6:47803 duration_ms=326925 reason=idle_timeout
+[404.586643] INFO quic: conn close peer=172.31.14.6:44381 duration_ms=324945 reason=idle_timeout
+[404.587936] INFO quic: conn close peer=172.31.14.6:39409 duration_ms=328916 reason=idle_timeout
+[404.584996] INFO quic: conn close peer=172.31.14.6:36670 duration_ms=324947 reason=idle_timeout
+[404.589228] INFO quic: conn close peer=172.31.14.6:43354 duration_ms=326942 reason=idle_timeout
+[404.591802] INFO quic: conn close peer=172.31.14.6:42124 duration_ms=326964 reason=idle_timeout
+[404.593092] INFO quic: conn close peer=172.31.14.6:34656 duration_ms=326950 reason=idle_timeout
+[404.590517] INFO quic: conn close peer=172.31.14.6:48425 duration_ms=326931 reason=idle_timeout
+[404.596680] INFO quic: conn close peer=172.31.14.6:36870 duration_ms=328951 reason=idle_timeout
+[404.596965] INFO quic: conn close peer=172.31.14.6:38267 duration_ms=326946 reason=idle_timeout
+[404.584651] INFO quic: conn close peer=172.31.14.6:39774 duration_ms=324945 reason=idle_timeout
+[404.598268] INFO quic: conn close peer=172.31.14.6:55896 duration_ms=326959 reason=idle_timeout
+[404.594381] INFO quic: conn close peer=172.31.14.6:42797 duration_ms=328923 reason=idle_timeout
+[404.602133] INFO quic: conn close peer=172.31.14.6:50911 duration_ms=326962 reason=idle_timeout
+[404.600836] INFO quic: conn close peer=172.31.14.6:43545 duration_ms=324959 reason=idle_timeout
+[404.599558] INFO quic: conn close peer=172.31.14.6:38476 duration_ms=328926 reason=idle_timeout
+[410.615073] INFO net: core 1: polls 321929, net rx 16500463 tx 30656368, tcp 0; q1 rx 16500463 drop 0 err 0, cq_head 16500463 tail 51182, written 256/256, ready false, head 080d010c9f004d00450e737100000000, db 0x1044; irq interrupt wakes 787 spurious 341
+[410.615073] INFO net: core 0: polls 335253, net rx 17036527 tx 31653660, tcp 0; q0 rx 17036527 drop 0 err 0, cq_head 17036527 tail 62958, written 256/256, ready false, head 080d010c9600be000c2a0b8000000000, db 0x1004; irq interrupt wakes 962 spurious 428
+[410.619069] INFO net: core 2: polls 326978, net rx 16505578 tx 30667961, tcp 0; q2 rx 16505578 drop 0 err 0, cq_head 16505578 tail 56297, written 256/256, ready false, head 080d010c5500b2007a163b8100000000, db 0x1084; irq interrupt wakes 944 spurious 420
+[410.619069] INFO net: core 3: polls 322958, net rx 16766514 tx 31152104, tcp 0; q3 rx 16766514 drop 0 err 0, cq_head 16766514 tail 55089, written 256/256, ready false, head 080d010c9f001b00335d184e00000000, db 0x10c4; irq interrupt wakes 893 spurious 405
+[415.525130] INFO quic: conn open peer=172.31.24.77:39087 open=1
+[415.564135] INFO quic: conn close peer=172.31.24.77:39087 duration_ms=38 reason=peer app=false code=0x0
+[420.615195] INFO net: core 1: polls 324431, net rx 16500463 tx 30656368, tcp 0; q1 rx 16500463 drop 0 err 0, cq_head 16500463 tail 51182, written 256/256, ready false, head 080d010c9f004d00450e737100000000, db 0x1044; irq interrupt wakes 787 spurious 341
+[420.615196] INFO net: core 0: polls 337755, net rx 17036527 tx 31653660, tcp 0; q0 rx 17036527 drop 0 err 0, cq_head 17036527 tail 62958, written 256/256, ready false, head 080d010c9600be000c2a0b8000000000, db 0x1004; irq interrupt wakes 962 spurious 428
+[420.619196] INFO net: core 3: polls 325459, net rx 16766514 tx 31152104, tcp 0; q3 rx 16766514 drop 0 err 0, cq_head 16766514 tail 55089, written 256/256, ready false, head 080d010c9f001b00335d184e00000000, db 0x10c4; irq interrupt wakes 893 spurious 405
+[420.619197] INFO net: core 2: polls 329569, net rx 16505585 tx 30667971, tcp 0; q2 rx 16505585 drop 0 err 0, cq_head 16505585 tail 56304, written 256/256, ready false, head 080d010c9f0062006ef3ecea00000000, db 0x1084; irq interrupt wakes 950 spurious 422
+[430.251165] INFO quic: conn open peer=172.31.24.77:35567 open=1
+[430.301329] INFO quic: conn close peer=172.31.24.77:35567 duration_ms=49 reason=peer app=false code=0x0
+[430.615327] INFO net: core 0: polls 340276, net rx 17036528 tx 31653660, tcp 0; q0 rx 17036528 drop 0 err 0, cq_head 17036528 tail 62959, written 256/256, ready false, head 080d010c9f00cb00e872718100000000, db 0x1004; irq interrupt wakes 963 spurious 428
+[430.615328] INFO net: core 1: polls 327047, net rx 16500470 tx 30656379, tcp 0; q1 rx 16500470 drop 0 err 0, cq_head 16500470 tail 51189, written 256/256, ready false, head 080d010c9f00d800d99662f900000000, db 0x1044; irq interrupt wakes 795 spurious 345
+[430.619327] INFO net: core 3: polls 327971, net rx 16766514 tx 31152104, tcp 0; q3 rx 16766514 drop 0 err 0, cq_head 16766514 tail 55089, written 256/256, ready false, head 080d010c9f001b00335d184e00000000, db 0x10c4; irq interrupt wakes 893 spurious 405
+[430.619326] INFO net: core 2: polls 332080, net rx 16505585 tx 30667971, tcp 0; q2 rx 16505585 drop 0 err 0, cq_head 16505585 tail 56304, written 256/256, ready false, head 080d010c9f0062006ef3ecea00000000, db 0x1084; irq interrupt wakes 950 spurious 422
+[440.615457] INFO net: core 0: polls 342779, net rx 17036528 tx 31653660, tcp 0; q0 rx 17036528 drop 0 err 0, cq_head 17036528 tail 62959, written 256/256, ready false, head 080d010c9f00cb00e872718100000000, db 0x1004; irq interrupt wakes 963 spurious 428
+[440.615458] INFO net: core 1: polls 329550, net rx 16500470 tx 30656379, tcp 0; q1 rx 16500470 drop 0 err 0, cq_head 16500470 tail 51189, written 256/256, ready false, head 080d010c9f00d800d99662f900000000, db 0x1044; irq interrupt wakes 795 spurious 345
+[440.619458] INFO net: core 3: polls 330475, net rx 16766514 tx 31152104, tcp 0; q3 rx 16766514 drop 0 err 0, cq_head 16766514 tail 55089, written 256/256, ready false, head 080d010c9f001b00335d184e00000000, db 0x10c4; irq interrupt wakes 893 spurious 405
+[440.619457] INFO net: core 2: polls 334582, net rx 16505585 tx 30667971, tcp 0; q2 rx 16505585 drop 0 err 0, cq_head 16505585 tail 56304, written 256/256, ready false, head 080d010c9f0062006ef3ecea00000000, db 0x1084; irq interrupt wakes 950 spurious 422
+[445.065682] INFO quic: conn open peer=172.31.24.77:37594 open=1
+[445.104519] INFO quic: conn close peer=172.31.24.77:37594 duration_ms=37 reason=peer app=false code=0x0
+[450.615586] INFO net: core 1: polls 332052, net rx 16500470 tx 30656379, tcp 0; q1 rx 16500470 drop 0 err 0, cq_head 16500470 tail 51189, written 256/256, ready false, head 080d010c9f00d800d99662f900000000, db 0x1044; irq interrupt wakes 795 spurious 345
+[450.615588] INFO net: core 0: polls 345408, net rx 17036536 tx 31653672, tcp 0; q0 rx 17036536 drop 0 err 0, cq_head 17036536 tail 62967, written 256/256, ready false, head 080d010c9f00c000d8bd5ac700000000, db 0x1004; irq interrupt wakes 971 spurious 431
+[450.619585] INFO net: core 2: polls 337083, net rx 16505585 tx 30667971, tcp 0; q2 rx 16505585 drop 0 err 0, cq_head 16505585 tail 56304, written 256/256, ready false, head 080d010c9f0062006ef3ecea00000000, db 0x1084; irq interrupt wakes 950 spurious 422
+[450.619585] INFO net: core 3: polls 332977, net rx 16766514 tx 31152104, tcp 0; q3 rx 16766514 drop 0 err 0, cq_head 16766514 tail 55089, written 256/256, ready false, head 080d010c9f001b00335d184e00000000, db 0x10c4; irq interrupt wakes 893 spurious 405
+[456.221890] INFO quic: conn open peer=172.31.14.6:58274 open=1
+[456.221890] INFO quic: conn open peer=172.31.14.6:36083 open=1
+[456.221914] INFO quic: conn open peer=172.31.14.6:36056 open=1
+[456.224445] INFO quic: conn open peer=172.31.14.6:58731 open=2
+[456.223612] INFO quic: conn open peer=172.31.14.6:51558 open=2
+[456.226130] INFO quic: conn open peer=172.31.14.6:34483 open=3
+[456.225311] INFO quic: conn open peer=172.31.14.6:55510 open=2
+[456.227869] INFO quic: conn open peer=172.31.14.6:34972 open=4
+[456.228747] INFO quic: conn open peer=172.31.14.6:41157 open=3
+[456.221890] INFO quic: conn open peer=172.31.14.6:34068 open=1
+[456.228838] INFO quic: conn open peer=172.31.14.6:34384 open=5
+[456.227011] INFO quic: conn open peer=172.31.14.6:56094 open=3
+[456.230461] INFO quic: conn open peer=172.31.14.6:58152 open=4
+[456.232307] INFO quic: conn open peer=172.31.14.6:45806 open=4
+[456.232943] INFO quic: conn open peer=172.31.14.6:38532 open=6
+[456.233160] INFO quic: conn open peer=172.31.14.6:48937 open=5
+[456.234885] INFO quic: conn open peer=172.31.14.6:44043 open=7
+[456.230577] INFO quic: conn open peer=172.31.14.6:59284 open=2
+[456.235526] INFO quic: conn open peer=172.31.14.6:37640 open=5
+[456.238107] INFO quic: conn open peer=172.31.14.6:52641 open=8
+[460.615601] INFO net: core 1: polls 758302, net rx 16816050 tx 32258368, tcp 0; q1 rx 16816050 drop 0 err 0, cq_head 16816050 tail 39089, written 256/256, ready true, head 080d010c70006d00fdedfdb000000000, db 0x1044; irq interrupt wakes 1424 spurious 555
+[460.615629] INFO net: core 0: polls 751865, net rx 17367066 tx 33287644, tcp 0; q0 rx 17367066 drop 0 err 0, cq_head 17367066 tail 281, written 256/256, ready false, head 080d010c70009d0044287be900000000, db 0x1004; irq interrupt wakes 2086 spurious 997 
+[460.619618] INFO net: core 2: polls 1810269, net rx 16719744 tx 31681732, tcp 0; q2 rx 16719744 drop 0 err 0, cq_head 16719744 tail 8319, written 256/256, ready false, head 080d010da700a3003a583eca00000000, db 0x1084; irq interrupt wakes 11946 spurious 4
+[460.619653] INFO net: core 3: polls 1908600, net rx 16922025 tx 31865192, tcp 0; q3 rx 16922025 drop 0 err 0, cq_head 16922025 tail 13992, written 256/256, ready false, head 080d010d9500af00f7a83b1a00000000, db 0x10c4; irq interrupt wakes 38464 spurious 
+[463.788182] INFO quic: conn open peer=172.31.24.77:43187 open=13
+[463.829008] INFO quic: conn close peer=172.31.24.77:43187 duration_ms=39 reason=peer app=false code=0x0
+[470.615651] INFO net: core 1: polls 1782251, net rx 17548640 tx 35881135, tcp 0; q1 rx 17548640 drop 0 err 0, cq_head 17548640 tail 50783, written 256/256, ready true, head 080d010c7e0015009dfb59d100000000, db 0x1044; irq interrupt wakes 2488 spurious 78
+[470.615701] INFO net: core 0: polls 1572110, net rx 18150510 tx 37080664, tcp 0; q0 rx 18150510 drop 0 err 0, cq_head 18150510 tail 62829, written 256/256, ready false, head 080d010c7900cc00d81ef89e00000000, db 0x1004; irq interrupt wakes 2880 spurious 1
+[470.619753] INFO net: core 2: polls 5161953, net rx 17225907 tx 33998867, tcp 0; q2 rx 17225907 drop 0 err 0, cq_head 17225907 tail 55730, written 256/256, ready false, head 080d010c7f003e001acb5fc500000000, db 0x1084; irq interrupt wakes 35229 spurious 
+[470.619742] INFO net: core 3: polls 5570239, net rx 17283577 tx 33437322, tcp 0; q3 rx 17283577 drop 0 err 0, cq_head 17283577 tail 47864, written 256/256, ready false, head 080d010d8100f900eb17ad2800000000, db 0x10c4; irq interrupt wakes 123855 spurious
+[477.751566] INFO quic: conn open peer=172.31.24.77:60153 open=20
+[477.790446] INFO quic: conn close peer=172.31.24.77:60153 duration_ms=37 reason=peer app=false code=0x0
+[480.615662] INFO net: core 1: polls 2820487, net rx 18276990 tx 39510939, tcp 0; q1 rx 18276990 drop 0 err 0, cq_head 18276990 tail 58237, written 256/256, ready true, head 080d010d5e008e00b957e93600000000, db 0x1044; irq interrupt wakes 3736 spurious 10
+[480.615691] INFO net: core 0: polls 2447183, net rx 18919925 tx 40853860, tcp 0; q0 rx 18919925 drop 0 err 0, cq_head 18919925 tail 45812, written 256/256, ready false, head 080d010d66007300d0d4a8fc00000000, db 0x1004; irq interrupt wakes 3726 spurious 1
+[480.619852] INFO net: core 2: polls 8521160, net rx 17727283 tx 36314698, tcp 0; q2 rx 17727283 drop 0 err 0, cq_head 17727283 tail 32818, written 256/256, ready false, head 080d010d620026001acb5fc500000000, db 0x1084; irq interrupt wakes 58554 spurious 
+[480.619849] INFO net: core 3: polls 9198778, net rx 17643428 tx 35022799, tcp 0; q3 rx 17643428 drop 0 err 0, cq_head 17643428 tail 14499, written 256/256, ready false, head 080d010dab005a00bfe0454000000000, db 0x10c4; irq interrupt wakes 209300 spurious
+[490.615656] INFO net: core 1: polls 3826289, net rx 19011466 tx 43155366, tcp 0; q1 rx 19011466 drop 0 err 0, cq_head 19011466 tail 6281, written 256/256, ready false, head 080d010da400ae0069d08eee00000000, db 0x1044; irq interrupt wakes 4779 spurious 12
+[490.615716] INFO net: core 0: polls 3364611, net rx 19685110 tx 44592510, tcp 0; q0 rx 19685110 drop 0 err 0, cq_head 19685110 tail 24565, written 256/256, ready false, head 080d010c84002500aca06ef100000000, db 0x1004; irq interrupt wakes 4679 spurious 2
+[490.619969] INFO net: core 2: polls 11845126, net rx 18238148 tx 38662694, tcp 0; q2 rx 18238148 drop 0 err 0, cq_head 18238148 tail 19395, written 256/256, ready true, head 080d010d8d004b00e64f31dc00000000, db 0x1084; irq interrupt wakes 80097 spurious 
+[490.619962] INFO net: core 3: polls 12824688, net rx 17999310 tx 36595366, tcp 0; q3 rx 17999310 drop 0 err 0, cq_head 17999310 tail 42701, written 256/256, ready false, head 080d010d7100e3006f59a15c00000000, db 0x10c4; irq interrupt wakes 298183 spuriou
+[492.536953] INFO quic: conn open peer=172.31.24.77:52382 open=20
+[492.578507] INFO quic: conn close peer=172.31.24.77:52382 duration_ms=40 reason=peer app=false code=0x0
+[500.615721] INFO net: core 1: polls 4859828, net rx 19738290 tx 46790062, tcp 0; q1 rx 19738290 drop 0 err 0, cq_head 19738290 tail 12209, written 256/256, ready false, head 080d010c91000900b957e93600000000, db 0x1044; irq interrupt wakes 5910 spurious 1
+[500.615747] INFO net: core 0: polls 4279552, net rx 20451322 tx 48339642, tcp 0; q0 rx 20451322 drop 0 err 0, cq_head 20451322 tail 4345, written 256/256, ready false, head 080d010d6000f700b8839b0d00000000, db 0x1004; irq interrupt wakes 5729 spurious 24
+[500.619992] INFO net: core 3: polls 16446156, net rx 18354209 tx 38167201, tcp 0; q3 rx 18354209 drop 0 err 0, cq_head 18354209 tail 4384, written 256/256, ready false, head 080d010c56008b0033384a9400000000, db 0x10c4; irq interrupt wakes 389546 spurious
+[500.620015] INFO net: core 2: polls 15165790, net rx 18745803 tx 41013747, tcp 0; q2 rx 18745803 drop 0 err 0, cq_head 18745803 tail 2762, written 256/256, ready false, head 080d010d6200c8004a7a090000000000, db 0x1084; irq interrupt wakes 102995 spurious
+[506.555148] INFO quic: conn open peer=172.31.24.77:44533 open=15
+[507.401938] INFO quic: conn close peer=172.31.24.77:44533 duration_ms=845 reason=peer app=false code=0x0
+[510.615724] INFO net: core 1: polls 5896346, net rx 20463039 tx 50432932, tcp 0; q1 rx 20463039 drop 0 err 0, cq_head 20463039 tail 16062, written 256/256, ready false, head 080d010d5c002300a9cde86200000000, db 0x1044; irq interrupt wakes 7152 spurious 1
+[510.615773] INFO net: core 0: polls 5190068, net rx 21220793 tx 52080902, tcp 0; q0 rx 21220793 drop 0 err 0, cq_head 21220793 tail 52920, written 256/256, ready false, head 080d010d6a009a00c0ad0c2600000000, db 0x1004; irq interrupt wakes 6697 spurious 2
+[510.620073] INFO net: core 3: polls 20089608, net rx 18714697 tx 39760205, tcp 0; q3 rx 18714697 drop 0 err 0, cq_head 18714697 tail 37192, written 256/256, ready false, head 080d010c5f00f600a7ec47b400000000, db 0x10c4; irq interrupt wakes 475989 spuriou
+[510.620171] INFO net: core 2: polls 18509005, net rx 19250940 tx 43341949, tcp 0; q2 rx 19250940 drop 0 err 0, cq_head 19250940 tail 49147, written 256/256, ready false, head 080d010c6e00ce004a18b08c00000000, db 0x1084; irq interrupt wakes 125613 spuriou
+[516.188916] INFO quic: conn close peer=172.31.14.6:55955 duration_ms=59949 reason=peer app=true code=0x100
+[516.189601] INFO quic: conn close peer=172.31.14.6:34972 duration_ms=59960 reason=peer app=true code=0x100
+[516.189673] INFO quic: conn close peer=172.31.14.6:38554 duration_ms=59950 reason=peer app=true code=0x100
+[516.190028] INFO quic: conn close peer=172.31.14.6:55510 duration_ms=59962 reason=peer app=true code=0x100
+[516.191930] INFO quic: conn close peer=172.31.14.6:58563 duration_ms=59951 reason=peer app=true code=0x100
+[516.195090] INFO quic: conn close peer=172.31.14.6:41157 duration_ms=59965 reason=peer app=true code=0x100
+[516.196307] INFO quic: conn close peer=172.31.14.6:36083 duration_ms=59972 reason=peer app=true code=0x100
+[516.197760] INFO quic: conn close peer=172.31.14.6:48937 duration_ms=59962 reason=peer app=true code=0x100
+[516.199573] INFO quic: conn close peer=172.31.14.6:38532 duration_ms=59964 reason=peer app=true code=0x100
+[516.200627] INFO quic: conn close peer=172.31.14.6:36056 duration_ms=59976 reason=peer app=true code=0x100
+[516.202062] INFO quic: conn close peer=172.31.14.6:52641 duration_ms=59962 reason=peer app=true code=0x100
+[516.203507] INFO quic: conn close peer=172.31.14.6:58152 duration_ms=59970 reason=peer app=true code=0x100
+[516.204934] INFO quic: conn close peer=172.31.14.6:58799 duration_ms=59964 reason=peer app=true code=0x100
+[516.193413] INFO quic: conn close peer=172.31.14.6:37640 duration_ms=59955 reason=peer app=true code=0x100
+[516.207820] INFO quic: conn close peer=172.31.14.6:44043 duration_ms=59971 reason=peer app=true code=0x100
+[516.209263] INFO quic: conn close peer=172.31.14.6:39949 duration_ms=59966 reason=peer app=true code=0x100
+[516.210704] INFO quic: conn close peer=172.31.14.6:58731 duration_ms=59985 reason=peer app=true code=0x100
+[516.212141] INFO quic: conn close peer=172.31.14.6:57963 duration_ms=59969 reason=peer app=true code=0x100
+[516.213574] INFO quic: conn close peer=172.31.14.6:34483 duration_ms=59986 reason=peer app=true code=0x100
+[516.190731] INFO quic: conn close peer=172.31.14.6:58039 duration_ms=59950 reason=peer app=true code=0x100
+[516.242444] INFO quic: conn close peer=172.31.2.107:45700 duration_ms=59977 reason=peer app=true code=0x100
+[516.299447] INFO quic: conn close peer=172.31.2.107:47292 duration_ms=60036 reason=peer app=true code=0x100
+[519.383065] INFO quic: conn open peer=172.31.24.77:33117 open=1
+[519.422487] INFO quic: conn close peer=172.31.24.77:33117 duration_ms=38 reason=peer app=false code=0x0
+[520.616497] INFO net: core 0: polls 5696164, net rx 21651052 tx 54170099, tcp 0; q0 rx 21651052 drop 0 err 0, cq_head 21651052 tail 24427, written 256/256, ready false, head 080d010c56007c0004aa3c5b00000000, db 0x1004; irq interrupt wakes 7264 spurious 3
+[520.616497] INFO net: core 1: polls 6473479, net rx 20868164 tx 52458002, tcp 0; q1 rx 20868164 drop 0 err 0, cq_head 20868164 tail 27971, written 256/256, ready false, head 080d010c6e00e5005d2d44e600000000, db 0x1044; irq interrupt wakes 7940 spurious 1
+[520.620498] INFO net: core 3: polls 22115699, net rx 18915253 tx 40647790, tcp 0; q3 rx 18915253 drop 0 err 0, cq_head 18915253 tail 41140, written 256/256, ready false, head 080d010d58003f00735ef86000000000, db 0x10c4; irq interrupt wakes 525364 spuriou
+[520.620498] INFO net: core 2: polls 20365496, net rx 19537757 tx 44647825, tcp 0; q2 rx 19537757 drop 0 err 0, cq_head 19537757 tail 8284, written 256/256, ready false, head 080d010da900bb003a583eca00000000, db 0x1084; irq interrupt wakes 137107 spurious
+[530.616624] INFO net: core 0: polls 5698666, net rx 21651052 tx 54170099, tcp 0; q0 rx 21651052 drop 0 err 0, cq_head 21651052 tail 24427, written 256/256, ready false, head 080d010c56007c0004aa3c5b00000000, db 0x1004; irq interrupt wakes 7264 spurious 3
+[530.616625] INFO net: core 1: polls 6475981, net rx 20868164 tx 52458002, tcp 0; q1 rx 20868164 drop 0 err 0, cq_head 20868164 tail 27971, written 256/256, ready false, head 080d010c6e00e5005d2d44e600000000, db 0x1044; irq interrupt wakes 7940 spurious 1
+[530.620626] INFO net: core 2: polls 20367997, net rx 19537757 tx 44647825, tcp 0; q2 rx 19537757 drop 0 err 0, cq_head 19537757 tail 8284, written 256/256, ready false, head 080d010da900bb003a583eca00000000, db 0x1084; irq interrupt wakes 137107 spurious
+[530.620627] INFO net: core 3: polls 22118201, net rx 18915253 tx 40647790, tcp 0; q3 rx 18915253 drop 0 err 0, cq_head 18915253 tail 41140, written 256/256, ready false, head 080d010d58003f00735ef86000000000, db 0x10c4; irq interrupt wakes 525364 spuriou
+[533.108862] INFO quic: conn open peer=172.31.24.77:34444 open=1
+[533.146664] INFO quic: conn close peer=172.31.24.77:34444 duration_ms=36 reason=peer app=false code=0x0
+[540.616753] INFO net: core 1: polls 6478483, net rx 20868164 tx 52458002, tcp 0; q1 rx 20868164 drop 0 err 0, cq_head 20868164 tail 27971, written 256/256, ready false, head 080d010c6e00e5005d2d44e600000000, db 0x1044; irq interrupt wakes 7940 spurious 1
+[540.616755] INFO net: core 0: polls 5701276, net rx 21651059 tx 54170109, tcp 0; q0 rx 21651059 drop 0 err 0, cq_head 21651059 tail 24434, written 256/256, ready false, head 080d010c8800bc00440aac3800000000, db 0x1004; irq interrupt wakes 7270 spurious 3
+[540.620751] INFO net: core 3: polls 22120702, net rx 18915253 tx 40647790, tcp 0; q3 rx 18915253 drop 0 err 0, cq_head 18915253 tail 41140, written 256/256, ready false, head 080d010d58003f00735ef86000000000, db 0x10c4; irq interrupt wakes 525364 spuriou
+[540.620751] INFO net: core 2: polls 20370499, net rx 19537757 tx 44647825, tcp 0; q2 rx 19537757 drop 0 err 0, cq_head 19537757 tail 8284, written 256/256, ready false, head 080d010da900bb003a583eca00000000, db 0x1084; irq interrupt wakes 137107 spurious
+[546.999060] INFO quic: conn open peer=172.31.24.77:53798 open=1
+[547.227848] INFO quic: conn close peer=172.31.24.77:53798 duration_ms=227 reason=peer app=false code=0x0
+

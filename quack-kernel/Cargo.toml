@@ -17,6 +17,12 @@ ena-probe = ["quack-ena/ena-probe"]
 irq-selftest-advisory = []
 # Debug-only: skip the LPI self-test entirely (no test MAPTI/INT/DISCARD commands at all).
 irq-selftest-skip = []
+# Debug-only: per-core heap lock statistics (see `quack_mem` feature `heap-stats`).
+heap-stats = ["quack-mem/heap-stats"]
+# Debug-only: heap cache reentrancy, IRQ-rule and link checks in release images (see `quack_mem` feature `heap-checks`).
+heap-checks = ["quack-mem/heap-checks"]
+# 16 B and 32 B heap size classes carved from order-0 blocks (see `quack_mem` feature `small-classes`). Not a default.
+small-classes = ["quack-mem/small-classes"]
 
 [dependencies]
 # Shares `BootInfo` without pulling in the `uefi` crate.

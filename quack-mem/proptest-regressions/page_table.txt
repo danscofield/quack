@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c0e0c83031cfee0396e0c59558f438bb1cbb921b53482f8bfdef0f8fafd4e687 # shrinks to reqs = [(200704, 28672, Perm { r: true, w: true, x: true }, Normal), (196608, 8192, Perm { r: true, w: true, x: false }, Normal), (188416, 28672, Perm { r: true, w: false, x: true }, Normal), (135168, 8192, Perm { r: true, w: false, x: false }, WriteCombine), (40960, 16384, Perm { r: true, w: false, x: true }, WriteCombine), (94208, 28672, Perm { r: false, w: true, x: true }, Normal), (16384, 20480, Perm { r: true, w: true, x: false }, WriteCombine), (94208, 24576, Perm { r: true, w: true, x: true }, Normal), (192512, 12288, Perm { r: false, w: false, x: true }, Normal), (126976, 8192, Perm { r: false, w: false, x: false }, Normal), (131072, 28672, Perm { r: false, w: false, x: false }, Normal), (102400, 8192, Perm { r: false, w: false, x: true }, Normal), (151552, 20480, Perm { r: true, w: false, x: true }, WriteCombine)]

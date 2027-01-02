@@ -130,6 +130,8 @@ struct Stats {
     retries: Counter,
     closed: Counter,
     requests: Counter,
+    /// Per-core request count, when [`QuicServer::set_core`] named the core.
+    core_requests: Option<Counter>,
     h3_errors: Counter,
 }
 
@@ -142,6 +144,7 @@ impl Stats {
             retries: reg.register("quic_retry_sent"),
             closed: reg.register("quic_closed"),
             requests: reg.register("quic_requests"),
+            core_requests: None,
             h3_errors: reg.register("quic_h3_errors"),
         }
     }
@@ -252,6 +255,11 @@ impl QuicServer {
     #[must_use]
     pub fn drain_handle(&self) -> DrainHandle {
         self.ctl.clone()
+    }
+
+    /// Also count this server's requests as `core<core>_quic_requests`.
+    pub fn set_core(&mut self, reg: &StatsRegistry, core: usize) {
+        self.stats.core_requests = Some(reg.register(&format!("core{core}_quic_requests")));
     }
 
     /// Disable direct NIC access for comparisons with buffered UDP. Sockets
@@ -805,6 +813,9 @@ impl Application {
             }
         };
         self.stats.requests.inc();
+        if let Some(c) = &self.stats.core_requests {
+            c.inc();
+        }
         let router = self.router.clone();
         let tx = self.tx.clone();
         tokio::task::spawn_local(async move {

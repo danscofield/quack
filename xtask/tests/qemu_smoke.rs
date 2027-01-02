@@ -11,7 +11,7 @@
 //! message when `qemu-system-aarch64`, the edk2 firmware, or (on non-aarch64-Linux hosts)
 //! `zig` for cross-compiling is missing. Without a `quiche-client` (`QUACK_QUICHE_CLIENT` or
 //! on `PATH`) only the HTTP/3 step is skipped. `QUACK_SMOKE_IMAGE` uses a prebuilt image
-//! (built with `QUACK_KERNEL_FEATURES=qemu`) instead of building one.
+//! (built with `QUACK_KERNEL_FEATURES=qemu,heap-checks`) instead of building one.
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -68,7 +68,7 @@ fn image() -> Result<PathBuf, String> {
         .arg("-c")
         .arg(build)
         .current_dir(&ws)
-        .env("QUACK_KERNEL_FEATURES", "qemu")
+        .env("QUACK_KERNEL_FEATURES", "qemu,heap-checks")
         .status()
         .map_err(|e| format!("cannot run bash: {e}"))?;
     if status.success() { Ok(img) } else { Err(format!("image build failed with {status}")) }
