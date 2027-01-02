@@ -23,6 +23,10 @@ impl Counter {
     pub fn inc(&self) {
         self.add(1);
     }
+    /// Replaces the value, for counters used as gauges (a level, not a running total).
+    pub fn set(&self, v: u64) {
+        self.0.store(v, Ordering::Relaxed);
+    }
 
     /// Returns the current value.
     #[must_use]

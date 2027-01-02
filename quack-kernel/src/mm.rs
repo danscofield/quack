@@ -21,7 +21,7 @@ use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use quack_boot::{BootInfo, MemoryRegionKind};
 use quack_mem::page_table::{MAIR_EL1_VALUE, MapError, MemType, PAGE_SIZE, PageTable, PageTableBuilder, Perm};
-use quack_mem::{Heap, MAX_REGIONS, Region};
+use quack_mem::{CoreHooks, Heap, MAX_REGIONS, Region};
 
 unsafe extern "C" {
     static __text_start: u8;
@@ -240,6 +240,19 @@ pub unsafe fn init(boot_info: &'static BootInfo, uart: Option<&SpcrUart>) {
         fatal(format_args!("heap initialization failed"));
     }
     std::alloc::set_alloc_error_hook(alloc_error);
+    HEAP.set_stats_hooks(crate::arch::current_core, crate::platform::now_ticks);
+    HEAP.set_core_hooks(CoreHooks {
+        online_core: crate::arch::online_core,
+        in_irq: crate::irq::in_irq,
+        fatal: heap_fatal,
+    });
+}
+// The per-core caches are indexed by dense core id, so they must cover every core.
+const _: () = assert!(quack_mem::cache::CACHE_CORES >= MAX_CORES);
+/// Heap invariant failure: prints the message without allocating or locking, then halts.
+fn heap_fatal(msg: &'static str) -> ! {
+    CONSOLE.write_fmt_fault(format_args!("*** FATAL: {msg}\n"));
+    halt()
 }
 
 /// Loads the shared page tables on a secondary core and enables its MMU.
@@ -331,7 +344,17 @@ pub fn map_write_combine(start: u64, len: u64) -> Result<(), MapError> {
 /// Allocation error hook, installed by [`init`]: logs size and alignment, then halts
 /// the core. (The kernel links `std`, which owns `#[alloc_error_handler]`, so the
 /// handler is installed as std's hook instead.)
+///
+/// The hook can run from inside a Heap operation, so it must not allocate, format into a
+/// `String`, or take a Heap lock. It only writes through the fault console writer.
 fn alloc_error(layout: Layout) {
+    // An allocation failing inside the allocator means its caches may be half updated.
+    #[cfg(feature = "heap-checks")]
+    if let Some(core) = crate::arch::online_core()
+        && HEAP.in_allocator(core)
+    {
+        heap_fatal("alloc error inside the allocator");
+    }
     CONSOLE.write_fmt_fault(format_args!("oom size={} align={}\n", layout.size(), layout.align()));
     halt()
 }

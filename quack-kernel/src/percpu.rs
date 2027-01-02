@@ -27,6 +27,27 @@ pub const DANGER_MARGIN: usize = 1024;
 const _: () = assert!(STACK_SIZE % PAGE_SIZE == 0 && STACK_SIZE > GUARD_SIZE + DANGER_MARGIN);
 const _: () = assert!(STACK_SIZE.is_power_of_two() && ESTACK_SIZE % 16 == 0);
 
+/// Aligns `T` to 128 bytes so per-core entries of an array never share a cache line.
+///
+/// Graviton cores use 64-byte lines and can prefetch the adjacent line, so 128 bytes keeps
+/// neighbouring cores' writes apart (the same choice as crossbeam on aarch64).
+#[derive(Debug, Default)]
+#[repr(align(128))]
+pub struct CachePadded<T>(pub T);
+impl<T> CachePadded<T> {
+    /// Wraps `value`.
+    pub const fn new(value: T) -> Self {
+        Self(value)
+    }
+}
+impl<T> core::ops::Deref for CachePadded<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+const _: () = assert!(core::mem::align_of::<CachePadded<u8>>() == 128);
+
 /// Data owned by one core.
 #[derive(Debug)]
 #[repr(C)]

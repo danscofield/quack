@@ -931,3 +931,14 @@ pub fn unexpected(core: usize) -> u64 {
 pub fn selftest_us(core: usize) -> u64 {
     SELFTEST_US[core].load(Ordering::Relaxed)
 }
+/// True while the calling core runs `irq_entry`. The heap reads it only with `heap-checks`.
+pub(crate) fn in_irq() -> bool {
+    #[cfg(feature = "heap-checks")]
+    {
+        platform::IN_IRQ[current_core()].load(Ordering::Relaxed)
+    }
+    #[cfg(not(feature = "heap-checks"))]
+    {
+        false
+    }
+}

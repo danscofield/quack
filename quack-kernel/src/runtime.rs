@@ -122,6 +122,11 @@ pub fn install_panic_hook() {
         if kernel {
             halt();
         }
+        // A panic inside the allocator would allocate its payload with the cache half updated.
+        if crate::mm::HEAP.in_allocator(core) {
+            CONSOLE.write_fmt_fault(format_args!("*** PANIC inside the allocator on core {core}, halting\n"));
+            halt();
+        }
     }));
 }
 
@@ -192,8 +197,10 @@ fn sleep_until_event(core: usize) {
     // SAFETY: masks IRQs on this core only; they are unmasked again before returning.
     unsafe { asm!("msr daifset, #2", options(nomem, nostack)) };
     if !irq::take_wake(core) {
+        let start = platform::now_micros();
         // SAFETY: `wfi` waits for an interrupt (the timer or an LPI) and has no other effect.
         unsafe { asm!("wfi", options(nomem, nostack)) };
+        IDLE[core.min(IDLE.len() - 1)].add_sleep_us(platform::now_micros().saturating_sub(start));
     }
     // SAFETY: restores the unmasked state of the interrupt handlers.
     unsafe { asm!("msr daifclr, #2", options(nomem, nostack)) };
