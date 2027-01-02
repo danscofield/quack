@@ -20,8 +20,8 @@ use crate::admin::IntrModerDesc;
 use crate::admin::{
     self, AcqEntry, AenqFeatureDesc, AqCommonDesc, AqEntry, CreateCqCmd, CreateCqResp, CreateSqCmd,
     CreateSqResp, CtrlBuffInfo, DeviceAttr, FeatCmdHeader, FeatCommon, HostAttrDesc, HostInfo,
-    LlqDesc, MemAddr, MtuDesc, QueueExtFeature, QueueFeature, RssHashFunction, RssIndTable,
-    RssIndTableEntry, feature, opcode,
+    LlqDesc, MemAddr, MtuDesc, QueueExtFeature, QueueFeature, RssHashFunction, RssHashInput,
+    RssIndTable, RssIndTableEntry, feature, opcode,
 };
 use crate::diag::{DevSts, Mac, ena_log, feature_name, opcode_name, status_name};
 use crate::hal::{DmaBuf, Hal};
@@ -728,6 +728,7 @@ impl<H: Hal> EnaDevice<H> {
         // Linux sets the hash function in `ena_probe` (`ena_rss_init_default`) and FreeBSD before
         // `ena_up` creates the queues, so the device sees it before the first `CREATE_CQ`.
         let rss_hash = configure_rss_hash(hal, admin, caps, attrs.supported_features)?;
+        configure_rss_input(hal, admin, caps, attrs.supported_features)?;
         let queues = step_create_queues(
             hal,
             admin,
@@ -2017,8 +2018,8 @@ fn step_rss<H: Hal>(
 }
 
 /// Standard 40-byte Toeplitz key (Microsoft RSS verification key). Linux fills the hash key
-/// buffer with a random key (`netdev_rss_key_fill`) and `key_parts` 10 before the first `GET`; the
-/// device overwrites it when it returns its own key.
+/// buffer with a random key (`netdev_rss_key_fill`) and `key_parts` 10 before the first `GET`.
+/// On c7g the device leaves the buffer as the driver wrote it, so the `SET` below installs this key.
 const DEFAULT_RSS_KEY: [u8; 40] = [
     0x6d, 0x5a, 0x56, 0xda, 0x25, 0x5b, 0x0e, 0xc2, 0x41, 0x67, 0x25, 0x3d, 0x43, 0xa3, 0x8f, 0xb0,
     0xd0, 0xca, 0x2b, 0xcb, 0xae, 0x7b, 0x30, 0xb4, 0x77, 0xcb, 0x2d, 0xa3, 0x80, 0x30, 0xf2, 0x0c,
@@ -2075,6 +2076,17 @@ fn configure_rss_hash<H: Hal>(
         Ok(f) => f,
         Err(c) => return rejected(c),
     };
+    {
+        // The SET below sends this buffer back as the key. A device may replace it during the
+        // GET (c7g does not), so log what the buffer holds now: the key the device will use.
+        // Flow-to-queue placement can then be checked offline.
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+        let mut got = [0u8; admin::RSS_HASH_KEY_LEN];
+        // SAFETY: `key` is a live 4096-byte allocation owned by the driver.
+        unsafe { core::ptr::copy_nonoverlapping(key.virt, got.as_mut_ptr(), got.len()) };
+        let parts = u32::from_le_bytes([got[0], got[1], got[2], got[3]]);
+        ena_log!(hal, "RSS: hash key ({parts} parts) {}", Hex(&got[8..]));
+    }
     let Some(hash) = [admin::HASH_TOEPLITZ, admin::HASH_CRC32]
         .into_iter()
         .find(|f| func.supported_func & (1 << f) != 0)
@@ -2096,7 +2108,8 @@ fn configure_rss_hash<H: Hal>(
         &RssHashFunction {
             supported_func: 0,
             selected_func: 1 << hash,
-            init_val: 0,
+            // Linux (`ena_rss_init_default`) passes 0xFFFFFFFF.
+            init_val: u32::MAX,
         },
         ctrl,
     ) {
@@ -2109,6 +2122,115 @@ fn configure_rss_hash<H: Hal>(
         func.supported_func,
     );
     Ok(Some(hash))
+}
+
+/// Hash fields Linux selects per protocol (`ena_com_set_default_hash_ctrl`).
+const LINUX_HASH_FIELDS: [(usize, u16); 8] = {
+    use admin::rss_field::{L2_DA, L2_SA, L3_DA, L3_SA, L4_DP, L4_SP};
+    use admin::rss_proto::{IP4, IP4_FRAG, IP6, NOT_IP, TCP4, TCP6, UDP4, UDP6};
+    const L34: u16 = L3_SA | L3_DA | L4_DP | L4_SP;
+    const L3: u16 = L3_SA | L3_DA;
+    [
+        (TCP4, L34),
+        (UDP4, L34),
+        (TCP6, L34),
+        (UDP6, L34),
+        (IP4, L3),
+        (IP6, L3),
+        (IP4_FRAG, L3),
+        (NOT_IP, L2_DA | L2_SA),
+    ]
+};
+
+/// Selects which header fields feed the RSS hash, as Linux does before any queue exists
+/// (`ena_com_set_default_hash_ctrl`): addresses and ports for TCP and UDP, addresses for other
+/// IP traffic, with L3 and L4 sorting enabled. Without it the device default decides, which may
+/// leave the ports out and put every flow of one client on one queue.
+///
+/// `GET_FEATURE` fills the control buffer with the supported and current fields. The current
+/// UDP and TCP fields are logged. When the device supports every field Linux selects, the
+/// selection is written back with `SET_FEATURE`. A missing feature, an unsupported field, or a
+/// rejected command leaves the device default and is not an error. Only a timeout fails the step.
+fn configure_rss_input<H: Hal>(
+    hal: &H,
+    adm: &mut AdminQueue,
+    caps: &Caps,
+    feats: u32,
+) -> Result<(), EnaError> {
+    use admin::rss_proto::{NUM, TCP4, UDP4};
+    if !supports(feats, feature::RSS_HASH_INPUT) {
+        ena_log!(hal, "RSS: hash input not configurable; device default fields");
+        return Ok(());
+    }
+    let buf = alloc_dma(hal, caps, 4096, 4096)?;
+    let ctrl = Some((&buf, admin::RSS_HASH_CTRL_LEN));
+    let rejected = |what: &str, c: CmdError| match c {
+        CmdError::Timeout => Err(CmdError::Timeout.at(InitStep::Rss)),
+        CmdError::Status(st) => {
+            ena_log!(hal, "RSS: hash input {what} rejected (status {st}); device default fields");
+            Ok(())
+        }
+    };
+    if let Err(c) = adm.get_feature_ctrl::<H, RssHashInput>(hal, feature::RSS_HASH_INPUT, 0, ctrl) {
+        return rejected("query", c);
+    }
+    // The completion was observed; order the device's buffer writes before reading them.
+    core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+    // SAFETY: `buf` is a live 4096-byte allocation owned by the driver; the control buffer is
+    // `RSS_HASH_CTRL_LEN` (256) bytes at its start.
+    let raw = unsafe { core::slice::from_raw_parts_mut(buf.virt, admin::RSS_HASH_CTRL_LEN) };
+    let field = |raw: &[u8], array: usize, proto: usize| {
+        let at = (array * NUM + proto) * 4;
+        u16::from_le_bytes([raw[at], raw[at + 1]])
+    };
+    let (supported, selected) = (0, 1);
+    ena_log!(
+        hal,
+        "RSS: device hash fields udp4 {:#x} tcp4 {:#x} (supported udp4 {:#x} tcp4 {:#x})",
+        field(raw, selected, UDP4),
+        field(raw, selected, TCP4),
+        field(raw, supported, UDP4),
+        field(raw, supported, TCP4),
+    );
+    if let Some(&(proto, want)) = LINUX_HASH_FIELDS
+        .iter()
+        .find(|&&(p, f)| f & !field(raw, supported, p) != 0)
+    {
+        ena_log!(
+            hal,
+            "RSS: hash fields {want:#x} not supported for proto {proto} (supported {:#x}); \
+             device default fields",
+            field(raw, supported, proto)
+        );
+        return Ok(());
+    }
+    for (proto, fields) in LINUX_HASH_FIELDS {
+        let at = (selected * NUM + proto) * 4;
+        raw[at..at + 2].copy_from_slice(&fields.to_le_bytes());
+    }
+    hal.barrier_write();
+    let payload = RssHashInput {
+        supported_input_sort: 0,
+        enabled_input_sort: admin::RSS_INPUT_L3_SORT | admin::RSS_INPUT_L4_SORT,
+    };
+    if let Err(c) = adm.set_feature(hal, feature::RSS_HASH_INPUT, &payload, ctrl) {
+        return rejected("set", c);
+    }
+    ena_log!(
+        hal,
+        "RSS: hash fields udp4 {:#x} tcp4 {:#x} (addresses and ports), L3 and L4 sort",
+        field(raw, selected, UDP4),
+        field(raw, selected, TCP4),
+    );
+    Ok(())
+}
+
+/// Bytes as lowercase hex for log lines.
+struct Hex<'a>(&'a [u8]);
+impl core::fmt::Display for Hex<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
 }
 
 /// RSS hash function for log lines.
@@ -2891,6 +3013,48 @@ mod tests {
         assert!(logged(&hal, "device default hash"));
     }
 
+    #[test]
+    fn rss_hashes_udp_and_tcp_on_addresses_and_ports() {
+        use admin::rss_field::{L2_DA, L2_SA, L3_DA, L3_SA, L4_DP, L4_SP};
+        use admin::rss_proto::{IP4, NOT_IP, TCP4, UDP4};
+        let hal = MockHal::new();
+        let _dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        let (fields, sort) = hal.rss_hash_input().expect("hash input set");
+        let l34 = L3_SA | L3_DA | L4_DP | L4_SP;
+        assert_eq!((fields[UDP4], fields[TCP4]), (l34, l34));
+        assert_eq!(fields[IP4], L3_SA | L3_DA);
+        assert_eq!(fields[NOT_IP], L2_DA | L2_SA);
+        assert_eq!(sort, admin::RSS_INPUT_L3_SORT | admin::RSS_INPUT_L4_SORT);
+        // The device default (addresses only) is logged before it is replaced.
+        assert!(logged(&hal, "RSS: device hash fields udp4 0xc"), "{:#?}", hal.log_lines());
+        assert!(logged(&hal, "RSS: hash fields udp4 0x3c tcp4 0x3c"));
+        // Before any queue exists, like the hash function.
+        let log = hal.admin_log();
+        let set = log.iter().position(|c| c.feature == Some(feature::RSS_HASH_INPUT)).unwrap();
+        let first_cq = log.iter().position(|c| c.opcode == opcode::CREATE_CQ).unwrap();
+        assert!(set < first_cq);
+        assert_eq!(hal.rss_function().map(|f| f.init_val), Some(u32::MAX));
+    }
+    #[test]
+    fn rss_input_keeps_device_default_when_not_offered_or_unsupported() {
+        let hal = MockHal::with_config(MockConfig {
+            rss_hash_configurable: false,
+            ..MockConfig::default()
+        });
+        EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert!(hal.rss_hash_input().is_none());
+        assert!(!hal.admin_log().iter().any(|c| c.feature == Some(feature::RSS_HASH_INPUT)));
+        assert!(logged(&hal, "hash input not configurable"));
+        // The device cannot hash on L4 ports: keep its default, and still come up.
+        let hal = MockHal::with_config(MockConfig {
+            rss_input_supported: 0x0f,
+            ..MockConfig::default()
+        });
+        let dev = EnaDevice::probe(hal.clone(), pci(true)).expect("probe");
+        assert_eq!(dev.queue_pair_count(), 4);
+        assert!(hal.rss_hash_input().is_none());
+        assert!(logged(&hal, "not supported for proto 0"), "{:#?}", hal.log_lines());
+    }
     #[test]
     fn rejected_hash_set_is_not_fatal() {
         // c7g.xlarge answered `SET_FEATURE(RSS_HASH_FUNCTION)` with status 5. The device keeps

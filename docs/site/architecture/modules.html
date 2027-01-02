@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service modules · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html" aria-current="page">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>Service modules</h1>
+      <p class="lede">The application part of a QUACK image is a set of service modules. Each module is a crate that returns an axum <code>Router</code> and is mounted at a path. The build links the modules listed in <code>quack.toml</code> and merges their routers into one.</p>
+      <dl class="facts">
+        <dt>Crates</dt><dd><code>quack-service</code> (the trait and mount checks), <code>quack-static</code>, <code>quack-docs</code>, <code>quack-stats</code></dd>
+        <dt>Config</dt><dd><code>[[module]]</code> entries and <code>[content]</code></dd>
+        <dt>Related</dt><dd><a href="../guides/modules.html">Write a module</a>, <a href="http3.html#requests">request dispatch</a></dd>
+      </dl>
+
+      <h2 id="trait">The ServiceModule trait</h2>
+      <pre><code>pub trait ServiceModule {
+    fn name(&amp;self) -&gt; &amp;'static str;
+    fn mount_path(&amp;self) -&gt; &amp;'static str;
+    fn router(&amp;self, ctx: &amp;ModuleContext) -&gt; Router;
+}</code></pre>
+      <p>A module crate implements the trait and exports a <code>module()</code> function that returns it. <code>cargo xtask build</code> generates a module list in <code>quack-app</code> from the <code>[[module]]</code> entries; the <code>mount</code> in the config overrides <code>mount_path()</code>.</p>
+      <p><code>ModuleContext</code> gives a module the clock, the logger, a tokio spawner for background tasks, and the counter registry, so a module can publish its own counters at <code>/_quack/stats</code>.</p>
+
+      <h2 id="mounts">Mounts</h2>
+      <p>Each core builds the router once, after it has an address, by nesting every module's router under its mount path. The build rejects mounts that overlap: <code>/site</code> and <code>/site/stats</code> conflict, and two modules cannot share <code>/</code>. A module at <code>/</code> may sit beside more specific mounts such as <code>/_quack</code>; requests go to the most specific match.</p>
+      <p>Handlers are ordinary async axum handlers. They run as local tasks on the core that received the request, in that core's tokio runtime. There is no filesystem; anything a handler serves is in memory, compiled into the image or computed.</p>
+
+      <h2 id="bundled">Bundled modules</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Module</th><th scope="col">Crate</th><th scope="col">What it serves</th></tr></thead>
+          <tbody>
+            <tr><td><code>docs</code></td><td><code>quack-docs</code></td><td>This documentation site, compiled from <code>docs/site</code>. The default image mounts it at <code>/</code>.</td></tr>
+            <tr><td><code>static</code></td><td><code>quack-static</code></td><td>The <code>[content] dir</code> of the config, compiled into the image.</td></tr>
+            <tr><td><code>stats</code></td><td><code>quack-stats</code></td><td><code>GET /_quack/stats</code>: every counter as a JSON object, sorted by name. The default image mounts it at <code>/_quack</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="static">Static content</h3>
+      <p>At build time, xtask walks the content directory in sorted order and generates a table of files with their content types and ETags. The files become byte arrays in the image, and the table is sorted so lookups are a binary search. Serving a file never copies it: the response body points at the bytes in the image, and the <a href="http3.html#requests">HTTP/3 server</a> shares that buffer with quiche.</p>
+      <ul>
+        <li><code>GET</code> and <code>HEAD</code> only; other methods get <code>405</code>.</li>
+        <li>A path ending in <code>/</code>, or naming a directory, serves that directory's <code>index.html</code>.</li>
+        <li><code>If-None-Match</code> returns <code>304</code>; single byte ranges return <code>206</code>.</li>
+        <li>If <code>name.gz</code> or <code>name.br</code> sits next to a file, it is served to clients that accept that encoding.</li>
+        <li>Paths are percent-decoded once. <code>.</code> and <code>..</code> segments, NUL and backslash never match.</li>
+      </ul>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="https.html"><span>Previous</span>HTTPS over TCP</a>
+        <a class="next" rel="next" href="../guides/index.html"><span>Next</span>Guides</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

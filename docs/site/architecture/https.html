@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HTTPS over TCP · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html" aria-current="page">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>HTTPS over TCP</h1>
+      <p class="lede">Browsers reach a new site over TCP first and only learn about HTTP/3 from the response. With <code>[tcp] enabled = true</code>, each core also serves HTTP/1.1 and HTTP/2 over TLS and advertises HTTP/3 with an <code>Alt-Svc</code> header.</p>
+      <dl class="facts">
+        <dt>Crate</dt><dd><code>quack-https</code> (<code>server.rs</code>, <code>conn.rs</code>, <code>tls.rs</code>, <code>alt_svc.rs</code>)</dd>
+        <dt>Config</dt><dd><code>[tcp]</code>; off by default</dd>
+        <dt>Related</dt><dd><a href="http3.html">HTTP/3 server</a>, <a href="net.html#tcp">TCP in the network stack</a>, <a href="../guides/configuration.html#tcp">TCP settings</a></dd>
+      </dl>
+
+      <h2 id="flow">A browser's first visit</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 210" role="img" aria-labelledby="as-title as-desc">
+          <title id="as-title">Upgrading from TCP to HTTP/3</title>
+          <desc id="as-desc">The browser connects over TCP, completes TLS and negotiates HTTP/2 or HTTP/1.1. The response carries Alt-Svc naming the QUIC port. The browser's later requests use HTTP/3 over UDP.</desc>
+          <defs>
+            <marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5e574c"/></marker>
+          </defs>
+          <rect class="box plain" x="10" y="20" width="130" height="170" rx="4"/><text class="title" x="24" y="44">Browser</text>
+          <rect class="box" x="760" y="20" width="130" height="170" rx="4"/><text class="title" x="774" y="44">QUACK core</text>
+          <path class="edge" d="M140,62 H758" marker-end="url(#aa)"/>
+          <text class="small" x="160" y="56">TCP 443: TLS handshake, ALPN h2 or http/1.1</text>
+          <path class="edge" d="M140,92 H758" marker-end="url(#aa)"/>
+          <text class="small" x="160" y="86">GET / (HTTP/2)</text>
+          <path class="edge" d="M758,122 H142" marker-end="url(#aa)"/>
+          <text class="small" x="300" y="116">200 OK, Alt-Svc: h3=":443"; ma=86400</text>
+          <path class="edge green" d="M140,162 H758" marker-end="url(#aa)"/>
+          <text class="small" x="160" y="156">later requests: UDP 443, QUIC and HTTP/3</text>
+        </svg>
+      </figure>
+
+      <h2 id="connections">Connections</h2>
+      <p>Each core listens on the TCP port (<code>[tcp] port</code>, which defaults to <code>server.port</code>) and keeps a backlog of listening sockets. For each connection it:</p>
+      <ol>
+        <li>Completes a TLS 1.2 or 1.3 handshake with BoringSSL, using the same certificate as QUIC. The handshake must finish within <code>handshake_timeout_secs</code>.</li>
+        <li>Picks the protocol by ALPN: <code>h2</code> or <code>http/1.1</code>. A client that offers no ALPN gets HTTP/1.1.</li>
+        <li>Serves requests with hyper, passing them to the same axum router as HTTP/3.</li>
+      </ol>
+      <p>A core accepts at most its share of <code>[tcp] max_connections</code>. Idle connections close after <code>idle_timeout_secs</code>, and on shutdown the server stops accepting and lets open connections finish. There is no cleartext HTTP: every TCP connection is TLS.</p>
+      <p>hyper's usual runtime adapters would pull in tokio's networking, which QUACK does not have. A few lines in <code>quack-https</code> adapt the <a href="net.html">network stack</a>'s TCP streams and tokio's timer to hyper instead.</p>
+
+      <h2 id="alt-svc">Alt-Svc</h2>
+      <p>Every TCP response carries <code>Alt-Svc: h3=":&lt;server.port&gt;"; ma=&lt;alt_svc_max_age_secs&gt;</code>. The advertised port is the QUIC port, not the TCP port. A module that sets its own <code>Alt-Svc</code> keeps it, HTTP/3 responses never carry it, and <code>alt_svc = false</code> turns it off.</p>
+      <div class="note">
+        <p>The instance's security group must allow inbound TCP on the TCP port as well as UDP on the QUIC port. Without the TCP rule, a browser never sees the first response that tells it about HTTP/3.</p>
+      </div>
+
+      <h2 id="memory">Memory budget</h2>
+      <p>TCP buffers are allocated per connection, and each core holds <code>backlog</code> listening sockets from the start. The memory the TCP path can need is about:</p>
+      <pre><code>budget = (rx_buffer_bytes + tx_buffer_bytes + 48 KiB) × (max_connections + backlog × cores)</code></pre>
+      <p>The 48&nbsp;KiB term estimates the TLS record buffers and hyper's read and write buffers. With the defaults on 2 cores, that is (64 + 64 + 48)&nbsp;KiB × (1024 + 16 × 2), about 181.5&nbsp;MiB, which suits instances with 2&nbsp;GiB or more. <code>cargo xtask build --cores N</code> prints the budget for the instance size you plan to use.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="http3.html"><span>Previous</span>HTTP/3 server</a>
+        <a class="next" rel="next" href="modules.html"><span>Next</span>Service modules</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

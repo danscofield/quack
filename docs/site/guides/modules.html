@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Write a module · QUACK guides</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="../architecture/index.html">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Guides">
+      <p>Guides</p>
+      <ol>
+        <li><a href="index.html">All guides</a></li>
+        <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="deploy.html">Deploy to EC2</a></li>
+        <li><a href="configuration.html">Configuration</a></li>
+        <li><a href="modules.html" aria-current="page">Write a module</a></li>
+        <li><a href="observability.html">Observability</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../architecture/modules.html">Service modules</a></li>
+        <li><a href="../architecture/http3.html">HTTP/3 server</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Guides</p>
+      <h1>Write a module</h1>
+      <p class="lede">A module is a Rust crate that returns an axum <code>Router</code>. It depends only on <code>quack-service</code>, axum and tokio, so you can write and test it on your laptop like any other axum code.</p>
+
+      <h2 id="crate">1. Create the crate</h2>
+      <pre><code>cargo new --lib quack-hello</code></pre>
+      <p>Add it to the workspace <code>members</code> in the root <code>Cargo.toml</code>, and give it these dependencies:</p>
+      <pre><code>[dependencies]
+axum = { version = "0.8", default-features = false }
+quack-service = { path = "../quack-service" }</code></pre>
+
+      <h2 id="code">2. Implement ServiceModule</h2>
+      <pre><code>use axum::{Router, routing::get};
+use quack_service::{ModuleContext, ServiceModule};
+
+pub struct Hello;
+
+impl ServiceModule for Hello {
+    fn name(&amp;self) -&gt; &amp;'static str { "hello" }
+    fn mount_path(&amp;self) -&gt; &amp;'static str { "/hello" }
+
+    fn router(&amp;self, ctx: &amp;ModuleContext) -&gt; Router {
+        // Shows up in /_quack/stats. Every core gets the same counter.
+        let hits = ctx.stats.register("hello_requests");
+        Router::new().route("/", get(move || {
+            hits.inc();
+            async { "hello from quack\n" }
+        }))
+    }
+}
+
+/// The generated module list calls this.
+pub const fn module() -&gt; Hello { Hello }</code></pre>
+      <p>Each core calls <code>router()</code> once, when it starts serving, and runs the handlers on its own runtime. <code>ModuleContext</code> provides:</p>
+      <ul>
+        <li><code>clock</code>: a monotonic clock.</li>
+        <li><code>log</code>: the rate-limited console logger.</li>
+        <li><code>spawner</code>: a tokio handle for background tasks.</li>
+        <li><code>stats</code>: the counter registry. <code>register</code> returns the existing counter if the name is taken, so all cores share one value.</li>
+      </ul>
+      <p>There is no filesystem, so serve data from memory: compile it in with <code>include_bytes!</code>, or compute it. Serving a <code>&amp;'static [u8]</code> as <code>Bytes::from_static</code> avoids copying it.</p>
+
+      <h2 id="link">3. Link it into the image</h2>
+      <ol>
+        <li>Add the crate as a dependency of <code>quack-app</code> in <code>quack-app/Cargo.toml</code>.</li>
+        <li>Add an entry to your <code>quack.toml</code>. The <code>mount</code> here overrides <code>mount_path()</code>:
+          <pre><code>[[module]]
+name = "hello"
+crate = "quack-hello"
+mount = "/hello"</code></pre>
+        </li>
+        <li>Rebuild. <code>cargo xtask build</code> checks that the mounts do not overlap and generates the module list.</li>
+      </ol>
+
+      <h2 id="test">4. Test it on the host</h2>
+      <p><code>quack_service::test_harness::test_context()</code> builds a <code>ModuleContext</code> with a fake clock, and <code>quack_service::assemble</code> mounts modules the way the image does:</p>
+      <pre><code>#[tokio::test]
+async fn says_hello() {
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use quack_service::{assemble, test_harness::test_context};
+    use tower::ServiceExt;
+
+    let (ctx, _clock) = test_context();
+    let mods: Vec&lt;Box&lt;dyn ServiceModule&gt;&gt; = vec![Box::new(module())];
+    let app = assemble(&amp;mods, &amp;ctx).unwrap();
+    let resp = app.oneshot(Request::get("/hello/").body(Body::empty()).unwrap()).await.unwrap();
+    let body = to_bytes(resp.into_body(), 1024).await.unwrap();
+    assert_eq!(&amp;body[..], b"hello from quack\n");
+    assert_eq!(ctx.stats.get("hello_requests"), Some(1));
+}</code></pre>
+      <p>Add <code>tokio</code> (features <code>rt</code> and <code>macros</code>) and <code>tower</code> (feature <code>util</code>) as dev-dependencies. <code>quack-docs</code> and <code>quack-stats</code> are small real examples.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="configuration.html"><span>Previous</span>Configuration</a>
+        <a class="next" rel="next" href="observability.html"><span>Next</span>Observability</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

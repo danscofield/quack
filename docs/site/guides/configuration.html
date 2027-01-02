@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configuration · QUACK guides</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="../architecture/index.html">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Guides">
+      <p>Guides</p>
+      <ol>
+        <li><a href="index.html">All guides</a></li>
+        <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="deploy.html">Deploy to EC2</a></li>
+        <li><a href="configuration.html" aria-current="page">Configuration</a></li>
+        <li><a href="modules.html">Write a module</a></li>
+        <li><a href="observability.html">Observability</a></li>
+      </ol>
+      <p>On this page</p>
+      <ul>
+        <li><a href="#example">Example</a></li>
+        <li><a href="#server">[server]</a></li>
+        <li><a href="#tls">[tls]</a></li>
+        <li><a href="#tcp">[tcp]</a></li>
+        <li><a href="#net">[net]</a></li>
+        <li><a href="#content">[content] and [log]</a></li>
+        <li><a href="#module">[[module]]</a></li>
+        <li><a href="#features">Build features</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Guides</p>
+      <h1>Configuration</h1>
+      <p class="lede">An image is configured at build time by a <code>quack.toml</code> file. <code>cargo xtask build</code> reads the root <code>quack.toml</code>, or the file given with <code>--config</code>. Paths in it are relative to the config file. An invalid config fails the build with an error that names the field, such as <code>tcp.backlog</code>.</p>
+
+      <h2 id="example">Example</h2>
+      <p>The root <code>quack.toml</code>, which builds the image that serves this site:</p>
+      <pre><code>[server]
+port = 443
+max_connections = 10000
+idle_timeout_secs = 30
+retry = true
+
+[tls]
+dev_self_signed = true
+
+[tcp]
+enabled = true
+
+[content]
+dir = "docs/site"
+
+[log]
+lines_per_second = 200
+
+[[module]]
+name = "docs"
+crate = "quack-docs"
+mount = "/"
+
+[[module]]
+name = "stats"
+crate = "quack-stats"
+mount = "/_quack"</code></pre>
+
+      <h2 id="server">[server]</h2>
+      <p>The QUIC and HTTP/3 server. <a href="../architecture/http3.html">How it works</a>.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Field</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>port</code></td><td>required</td><td>UDP port for QUIC.</td></tr>
+            <tr><td><code>max_connections</code></td><td>required</td><td>Concurrent QUIC connections, split evenly across cores. Beyond its share, a core refuses new connections.</td></tr>
+            <tr><td><code>idle_timeout_secs</code></td><td>required</td><td>Close connections idle this long.</td></tr>
+            <tr><td><code>retry</code></td><td><code>false</code></td><td>Validate client addresses with a QUIC Retry before allocating connection state. Costs one round trip per new connection.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="tls">[tls]</h2>
+      <p>One certificate serves both QUIC and TCP. Set either <code>dev_self_signed = true</code> or both <code>cert</code> and <code>key</code>.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Field</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>dev_self_signed</code></td><td><code>false</code></td><td>Generate a self-signed certificate for <code>localhost</code> at build time. Development only.</td></tr>
+            <tr><td><code>cert</code></td><td>none</td><td>PEM certificate chain file.</td></tr>
+            <tr><td><code>key</code></td><td>none</td><td>PEM private key file.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="tcp">[tcp]</h2>
+      <p>Optional HTTP/1.1 and HTTP/2 over TLS. Without this section, or with <code>enabled = false</code>, the image opens no TCP port. <a href="../architecture/https.html">How it works</a>.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Field</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>enabled</code></td><td><code>false</code></td><td>Listen on TCP.</td></tr>
+            <tr><td><code>port</code></td><td><code>server.port</code></td><td>TCP port.</td></tr>
+            <tr><td><code>max_connections</code></td><td>1024</td><td>Concurrent TCP connections, split evenly across cores.</td></tr>
+            <tr><td><code>backlog</code></td><td>16</td><td>Listening sockets per core (1 to 256).</td></tr>
+            <tr><td><code>rx_buffer_bytes</code></td><td>65536</td><td>Receive buffer per connection (4&nbsp;KiB to 1&nbsp;MiB).</td></tr>
+            <tr><td><code>tx_buffer_bytes</code></td><td>65536</td><td>Transmit buffer per connection (4&nbsp;KiB to 1&nbsp;MiB).</td></tr>
+            <tr><td><code>handshake_timeout_secs</code></td><td>10</td><td>Time allowed for the TLS handshake.</td></tr>
+            <tr><td><code>idle_timeout_secs</code></td><td><code>server.idle_timeout_secs</code></td><td>Close connections idle this long (at most 3600).</td></tr>
+            <tr><td><code>alt_svc</code></td><td><code>true</code></td><td>Add <code>Alt-Svc: h3=":&lt;server.port&gt;"</code> to TCP responses.</td></tr>
+            <tr><td><code>alt_svc_max_age_secs</code></td><td>86400</td><td>The <code>ma</code> value of that header.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Each TCP connection can use its two buffers plus about 48&nbsp;KiB for TLS and HTTP. The build report prints the total; pass <code>--cores N</code> to match the instance. See <a href="../architecture/https.html#memory">memory budget</a>.</p>
+
+      <h2 id="net">[net]</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Field</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>interrupts</code></td><td><code>"auto"</code></td><td><code>"auto"</code> uses queue interrupts when every prerequisite holds and polls otherwise. <code>"off"</code> always polls. <a href="../architecture/interrupts.html#modes">Modes</a>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="content">[content] and [log]</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Field</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>content.dir</code></td><td>required</td><td>Directory compiled into the image and served by the <code>quack-static</code> module. Add <code>name.gz</code> or <code>name.br</code> next to a file to serve a precompressed variant.</td></tr>
+            <tr><td><code>log.lines_per_second</code></td><td>required</td><td>Console rate limit for non-error lines. Dropped lines are counted in <code>log_dropped</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="module">[[module]]</h2>
+      <p>One entry per linked module; at least one is required. <a href="../architecture/modules.html">How modules work</a>.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>name</code></td><td>Unique name of the entry.</td></tr>
+            <tr><td><code>crate</code></td><td>Crate that provides <code>module()</code>, for example <code>quack-static</code>. It must be a dependency of <code>quack-app</code>.</td></tr>
+            <tr><td><code>mount</code></td><td>Path prefix, starting with <code>/</code>. Mounts may not overlap, except that one module at <code>/</code> may sit beside more specific mounts.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="features">Build features</h2>
+      <p>Kernel features are set with the <code>QUACK_KERNEL_FEATURES</code> environment variable, comma-separated, for example <code>QUACK_KERNEL_FEATURES=qemu,heap-checks cargo xtask build</code>. Production images need none of them.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Feature</th><th scope="col">Use</th></tr></thead>
+          <tbody>
+            <tr><td><code>qemu</code></td><td>virtio-net instead of ENA, for QEMU.</td></tr>
+            <tr><td><code>heap-checks</code></td><td>Run-time checks of the heap's safety rules. <a href="../architecture/heap.html#rules">Details</a>.</td></tr>
+            <tr><td><code>heap-stats</code></td><td>Heap lock and allocation profile counters. Costs 15 to 25% of throughput under load.</td></tr>
+            <tr><td><code>small-classes</code></td><td>16 and 32&nbsp;B heap size classes. No measured memory benefit.</td></tr>
+            <tr><td><code>buffered-quic</code></td><td>Route all QUIC traffic through smoltcp, to compare with the direct path.</td></tr>
+            <tr><td><code>irq-selftest-advisory</code></td><td>Keep a core in interrupt mode after a failed self-test, and log every ITS command and the GIC state.</td></tr>
+            <tr><td><code>irq-selftest-skip</code></td><td>Skip the interrupt self-test.</td></tr>
+            <tr><td><code>fault-inject</code></td><td>Crash on purpose (data abort, allocation failure, panic, stack overflow) to test fault reporting.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="deploy.html"><span>Previous</span>Deploy to EC2</a>
+        <a class="next" rel="next" href="modules.html"><span>Next</span>Write a module</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>
