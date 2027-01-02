@@ -77,6 +77,8 @@ pub struct MockConfig {
     /// Advertise and accept `RSS_HASH_FUNCTION`. Graviton ENA functions do not: the feature
     /// bit is clear and `GET_FEATURE` returns `UNSUPPORTED_OPCODE`.
     pub rss_hash_configurable: bool,
+    /// Hash fields the device supports for each of the first eight protocols (`RSS_HASH_INPUT`).
+    pub rss_input_supported: u16,
     /// Reject every `SET_FEATURE(RSS_HASH_FUNCTION)` with status 5 (illegal parameter), whatever
     /// its layout, as c7g.xlarge did for the first fix.
     pub reject_hash_set: bool,
@@ -169,6 +171,7 @@ impl Default for MockConfig {
             reset_delay: Duration::from_millis(50),
             rss_table_log2: (2, 7),
             rss_hash_configurable: true,
+            rss_input_supported: 0x3f,
             reject_hash_set: false,
             c7g_cq_rule: None,
             msix_table_size: 32,
@@ -323,6 +326,8 @@ struct DeviceState {
     aenq_enabled: Option<u32>,
     llq_enabled: Option<LlqDesc>,
     rss_func: Option<RssHashFunction>,
+    /// Selected hash fields per protocol and enabled input sort, from `SET_FEATURE(RSS_HASH_INPUT)`.
+    rss_input: Option<([u16; admin::rss_proto::NUM], u16)>,
     rss_table: Option<Vec<u16>>,
     // Observability and fault injection.
     admin_log: Vec<AdminLogEntry>,
@@ -546,6 +551,12 @@ impl MockHal {
     #[must_use]
     pub fn rss_function(&self) -> Option<RssHashFunction> {
         self.st.borrow().rss_func
+    }
+
+    /// Hash fields per protocol and enabled input sort from the last `SET_FEATURE(RSS_HASH_INPUT)`.
+    #[must_use]
+    pub fn rss_hash_input(&self) -> Option<([u16; admin::rss_proto::NUM], u16)> {
+        self.st.borrow().rss_input
     }
 
     /// RSS indirection table (CQ index per entry) from the last `SET_FEATURE`.
@@ -950,6 +961,7 @@ impl DeviceState {
         self.aenq_enabled = None;
         self.llq_enabled = None;
         self.rss_func = None;
+        self.rss_input = None;
         self.rss_table = None;
         self.reset_completed = false;
         self.reset_done_at = None;
@@ -1073,6 +1085,9 @@ impl DeviceState {
                     feature::INTERRUPT_MODERATION => self.handshake.gets_seen |= 4,
                     _ => {}
                 }
+                if id == feature::RSS_HASH_INPUT && cfg.rss_hash_configurable {
+                    self.fill_hash_ctrl(cfg, entry);
+                }
                 if cfg.c7g_cq_rule.is_none() {
                     return Self::get_feature(cfg, id);
                 }
@@ -1148,6 +1163,7 @@ impl DeviceState {
         }
         if cfg.rss_hash_configurable {
             m |= 1 << feature::RSS_HASH_FUNCTION;
+            m |= 1 << feature::RSS_HASH_INPUT;
         }
         if cfg.queue_ext {
             m |= 1 << feature::MAX_QUEUES_EXT;
@@ -1262,6 +1278,10 @@ impl DeviceState {
                 enabled_groups: 0,
             })),
             // A function `f` is bit `f`, as in Linux `BIT(rss->hash_func)`.
+            feature::RSS_HASH_INPUT if cfg.rss_hash_configurable => Ok(enc(&admin::RssHashInput {
+                supported_input_sort: admin::RSS_INPUT_L3_SORT | admin::RSS_INPUT_L4_SORT,
+                enabled_input_sort: 0,
+            })),
             feature::RSS_HASH_FUNCTION if cfg.rss_hash_configurable => Ok(enc(&RssHashFunction {
                 supported_func: (1 << admin::HASH_TOEPLITZ) | (1 << admin::HASH_CRC32),
                 selected_func: 1 << admin::HASH_TOEPLITZ,
@@ -1280,6 +1300,60 @@ impl DeviceState {
         }
     }
 
+    /// `GET_FEATURE(RSS_HASH_INPUT)`: write the supported fields (every L2, L3 and L4 field for
+    /// the first eight protocols, or `cfg.rss_input_supported` for all of them) and the current
+    /// selection into the control buffer. The default selection hashes every IP protocol on
+    /// addresses only, so all flows between two hosts share a queue.
+    fn fill_hash_ctrl(&self, cfg: &MockConfig, entry: &AqEntry) {
+        use admin::rss_field::{L3_DA, L3_SA};
+        use admin::rss_proto::NUM;
+        let ctrl = entry.parse::<FeatCmdHeader>().control_buffer;
+        if ctrl.address.phys() == 0 || (ctrl.length as usize) < admin::RSS_HASH_CTRL_LEN {
+            return;
+        }
+        let mut default = [0u16; NUM];
+        default[..8].fill((L3_SA | L3_DA) & cfg.rss_input_supported);
+        let selected = self.rss_input.map_or(default, |(f, _)| f);
+        let mut raw = [0u8; admin::RSS_HASH_CTRL_LEN];
+        for p in 0..NUM {
+            let sup = if p < 8 { cfg.rss_input_supported } else { 0 };
+            raw[p * 4..p * 4 + 2].copy_from_slice(&sup.to_le_bytes());
+            raw[(NUM + p) * 4..(NUM + p) * 4 + 2].copy_from_slice(&selected[p].to_le_bytes());
+        }
+        self.write_dma(ctrl.address.phys(), &raw);
+    }
+    /// Validate `SET_FEATURE(RSS_HASH_INPUT)`: control buffer flagged `CTRL_DATA_INDIRECT` only,
+    /// 256 bytes at a non-zero address, and every selected field supported. Returns the selected
+    /// fields per protocol and the enabled input sort.
+    fn check_hash_input_set(
+        &self,
+        cfg: &MockConfig,
+        entry: &AqEntry,
+    ) -> Result<([u16; admin::rss_proto::NUM], u16), u8> {
+        use admin::rss_proto::NUM;
+        let p = entry.feature_payload::<admin::RssHashInput>();
+        let hdr = entry.parse::<FeatCmdHeader>();
+        let ctrl = hdr.control_buffer;
+        if hdr.aq_common_descriptor.flags & !admin::AQ_FLAG_PHASE
+            != admin::AQ_FLAG_CTRL_DATA_INDIRECT
+            || ctrl.length as usize != admin::RSS_HASH_CTRL_LEN
+            || ctrl.address.phys() == 0
+        {
+            return Err(status::ILLEGAL_PARAMETER);
+        }
+        let mut raw = [0u8; admin::RSS_HASH_CTRL_LEN];
+        self.read_dma(ctrl.address.phys(), &mut raw);
+        let mut fields = [0u16; NUM];
+        for (i, f) in fields.iter_mut().enumerate() {
+            let at = (NUM + i) * 4;
+            *f = u16::from_le_bytes([raw[at], raw[at + 1]]);
+            let sup = if i < 8 { cfg.rss_input_supported } else { 0 };
+            if *f & !sup != 0 {
+                return Err(status::ILLEGAL_PARAMETER);
+            }
+        }
+        Ok((fields, p.enabled_input_sort))
+    }
     /// Validate `SET_FEATURE(RSS_HASH_FUNCTION)` against the layout of Linux
     /// `ena_com_set_hash_function` (and FreeBSD, DPDK): control buffer flagged
     /// `CTRL_DATA_INDIRECT` only, 48 bytes at a non-zero address holding `key_parts` 10, `select`
@@ -1371,6 +1445,9 @@ impl DeviceState {
             feature::RSS_HASH_FUNCTION if cfg.rss_hash_configurable => {
                 let f = self.check_hash_set(cfg, entry)?;
                 self.rss_func = Some(f);
+            }
+            feature::RSS_HASH_INPUT if cfg.rss_hash_configurable => {
+                self.rss_input = Some(self.check_hash_input_set(cfg, entry)?);
             }
             feature::RSS_INDIRECTION_TABLE_CONFIG => {
                 let t = entry.feature_payload::<RssIndTable>();

@@ -505,6 +505,46 @@ pub struct AenqFeatureDesc {
 }
 wire_struct!(AenqFeatureDesc, 8);
 
+/// Protocol slots of the RSS hash control buffer (`ena_admin_flow_hash_proto`).
+pub mod rss_proto {
+    pub const TCP4: usize = 0;
+    pub const UDP4: usize = 1;
+    pub const TCP6: usize = 2;
+    pub const UDP6: usize = 3;
+    pub const IP4: usize = 4;
+    pub const IP6: usize = 5;
+    pub const IP4_FRAG: usize = 6;
+    pub const NOT_IP: usize = 7;
+    /// Slots in each array of the control buffer (`ENA_ADMIN_RSS_PROTO_NUM`).
+    pub const NUM: usize = 16;
+}
+/// Header fields that feed the RSS hash (`ena_admin_flow_hash_fields`).
+pub mod rss_field {
+    pub const L2_DA: u16 = 1 << 0;
+    pub const L2_SA: u16 = 1 << 1;
+    pub const L3_DA: u16 = 1 << 2;
+    pub const L3_SA: u16 = 1 << 3;
+    pub const L4_DP: u16 = 1 << 4;
+    pub const L4_SP: u16 = 1 << 5;
+}
+/// Bytes of the `RSS_HASH_INPUT` control buffer (`ena_admin_feature_rss_hash_control`): four
+/// arrays (supported, selected, two reserved) of [`rss_proto::NUM`] 4-byte entries.
+pub const RSS_HASH_CTRL_LEN: usize = 4 * rss_proto::NUM * 4;
+/// `ena_admin_feature_rss_flow_hash_input`: swap L3 addresses if DA < SA.
+pub const RSS_INPUT_L3_SORT: u16 = 1 << 1;
+/// `ena_admin_feature_rss_flow_hash_input`: swap L4 ports if DP < SP.
+pub const RSS_INPUT_L4_SORT: u16 = 1 << 2;
+
+/// `RSS_HASH_INPUT` feature payload (`ena_admin_feature_rss_flow_hash_input`). The per-protocol
+/// fields travel in the control buffer.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RssHashInput {
+    pub supported_input_sort: u16,
+    pub enabled_input_sort: u16,
+}
+wire_struct!(RssHashInput, 4);
+
 /// `RSS_HASH_FUNCTION` feature (`ena_admin_feature_rss_flow_hash_function`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
