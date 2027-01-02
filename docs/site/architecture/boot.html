@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boot · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html" aria-current="page">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>Boot</h1>
+      <p class="lede">EC2 Graviton instances boot through UEFI firmware. QUACK's disk image holds one EFI application, <code>BOOTAA64.EFI</code>, with the kernel embedded inside it. The stub collects what the kernel needs from the firmware, leaves the firmware behind, and jumps to the kernel.</p>
+      <dl class="facts">
+        <dt>Crates</dt><dd><code>quack-boot</code> (the stub), <code>quack-kernel</code> (<code>arch.rs</code>, <code>mm.rs</code>, <code>platform.rs</code>, <code>runtime.rs</code>)</dd>
+        <dt>Output</dt><dd><code>target/quack/BOOTAA64.EFI</code>, packaged as <code>target/quack/quack.img</code></dd>
+        <dt>Related</dt><dd><a href="kernel.html">Kernel and cores</a>, <a href="heap.html">Memory and heap</a>, <a href="../guides/deploy.html">Deploy to EC2</a></dd>
+      </dl>
+
+      <h2 id="sequence">Boot sequence</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 330" role="img" aria-labelledby="boot-title boot-desc">
+          <title id="boot-title">Boot sequence</title>
+          <desc id="boot-desc">Three lanes. The UEFI stub loads the kernel, gathers the ACPI pointer, an RNG seed and the time, exits boot services and jumps. The boot core sets up the console, memory, the platform and the application, then starts the other cores with PSCI. Each secondary core turns on its MMU, sets up its interrupt controller and timer, and runs its executor.</desc>
+          <defs>
+            <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5e574c"/></marker>
+          </defs>
+          <text class="label" x="10" y="30">UEFI stub</text>
+          <rect class="box warm" x="120" y="12" width="140" height="30" rx="3"/><text class="small" x="130" y="32">load kernel ELF</text>
+          <rect class="box warm" x="270" y="12" width="140" height="30" rx="3"/><text class="small" x="280" y="32">ACPI RSDP, RNG, RTC</text>
+          <rect class="box warm" x="420" y="12" width="140" height="30" rx="3"/><text class="small" x="430" y="32">ExitBootServices</text>
+          <rect class="box warm" x="570" y="12" width="140" height="30" rx="3"/><text class="small" x="580" y="32">BootInfo, jump</text>
+
+          <text class="label" x="10" y="110">Boot core</text>
+          <rect class="box blue" x="120" y="92" width="110" height="30" rx="3"/><text class="small" x="130" y="112">stack, vectors</text>
+          <rect class="box blue" x="240" y="92" width="110" height="30" rx="3"/><text class="small" x="250" y="112">SPCR console</text>
+          <a href="heap.html#mmu"><rect class="box blue" x="360" y="92" width="110" height="30" rx="3"/><text class="small" x="370" y="112">MMU, heap</text></a>
+          <rect class="box blue" x="480" y="92" width="110" height="30" rx="3"/><text class="small" x="490" y="112">RNG</text>
+          <a href="#platform"><rect class="box blue" x="600" y="92" width="130" height="30" rx="3"/><text class="small" x="610" y="112">ACPI, PCI, GIC</text></a>
+          <a href="#app"><rect class="box green" x="740" y="92" width="150" height="30" rx="3"/><text class="small" x="750" y="112">app: NIC, ITS, hooks</text></a>
+          <rect class="box blue" x="600" y="150" width="130" height="30" rx="3"/><text class="small" x="610" y="170">banner</text>
+          <a href="kernel.html#executors"><rect class="box green" x="740" y="150" width="150" height="30" rx="3"/><text class="small" x="750" y="170">PSCI CPU_ON, run</text></a>
+
+          <text class="label" x="10" y="250">Secondary cores</text>
+          <a href="heap.html#mmu"><rect class="box blue" x="360" y="232" width="110" height="30" rx="3"/><text class="small" x="370" y="252">MMU on</text></a>
+          <rect class="box blue" x="480" y="232" width="110" height="30" rx="3"/><text class="small" x="490" y="252">stack, vectors</text>
+          <a href="interrupts.html#attach"><rect class="box blue" x="600" y="232" width="130" height="30" rx="3"/><text class="small" x="610" y="252">GIC, timer, ITS</text></a>
+          <a href="kernel.html#executors"><rect class="box green" x="740" y="232" width="150" height="30" rx="3"/><text class="small" x="750" y="252">network stack, run</text></a>
+
+          <path class="edge" d="M260,27 H268" marker-end="url(#ab)"/>
+          <path class="edge" d="M410,27 H418" marker-end="url(#ab)"/>
+          <path class="edge" d="M560,27 H568" marker-end="url(#ab)"/>
+          <path class="edge" d="M640,42 V60 H175 V90" marker-end="url(#ab)"/>
+          <path class="edge" d="M815,122 V136 H665 V148" marker-end="url(#ab)"/>
+          <path class="edge" d="M730,165 H738" marker-end="url(#ab)"/>
+          <path class="edge dash" d="M815,180 V205 H415 V230" marker-end="url(#ab)"/>
+          <text class="small" x="430" y="222">CPU_ON with each core's id</text>
+          <text class="small" x="10" y="310">The stub runs on the firmware's page tables. The kernel builds its own before any secondary core starts.</text>
+        </svg>
+        <figcaption>Boxes with links open the page that covers that step.</figcaption>
+      </figure>
+
+      <h2 id="stub">The UEFI stub</h2>
+      <p><code>quack-boot</code> is a <code>no_std</code> UEFI application. <code>cargo xtask build</code> compiles the kernel first and embeds its ELF file in the stub. When the firmware starts the stub, it:</p>
+      <ol>
+        <li>Parses the kernel ELF and copies each loadable segment to its link address. The memory is allocated as <code>EfiLoaderCode</code>, because the firmware maps other memory types as non-executable and the kernel's first instructions run on the firmware's page tables.</li>
+        <li>Finds the ACPI root pointer (RSDP) in the UEFI configuration table.</li>
+        <li>Reads a 32-byte seed from the UEFI RNG protocol, and the real-time clock as Unix time. Either may be missing; a flag records whether each is valid.</li>
+        <li>Calls <code>ExitBootServices</code>. From here on the firmware's console and allocator are gone.</li>
+        <li>Converts the final memory map into a sorted region table and marks the kernel image in it, so the allocator never hands those pages out.</li>
+        <li>Cleans the data cache and invalidates the instruction cache over the kernel image, masks interrupts, and calls the kernel entry point with a pointer to <code>BootInfo</code>.</li>
+      </ol>
+      <p><code>BootInfo</code> carries the memory map, the RSDP address, the RNG seed, the boot time, and the kernel image location. The conversion and ELF parsing are plain Rust in the library part of the crate and run as host tests.</p>
+
+      <h2 id="kernel-entry">Kernel entry on the boot core</h2>
+      <p>The kernel's <code>_start</code> sets up the stack and exception vectors, then calls <code>kernel_entry</code>, which runs these steps in order:</p>
+      <ol>
+        <li><strong>Per-core setup.</strong> Core 0 gets its stack and its per-core data pointer in <code>TPIDR_EL1</code>. Each core has a 256&nbsp;KiB stack with a guard page.</li>
+        <li><strong>Console.</strong> The ACPI SPCR table names the serial port. QUACK drives PL011 and 16550 UARTs. On EC2 this is the serial console that <code>aws ec2 get-console-output</code> returns.</li>
+        <li><strong>Memory.</strong> The kernel builds identity-mapped page tables with W^X permissions and starts the heap over every usable region. See <a href="heap.html#mmu">Memory and heap</a>.</li>
+        <li><strong>Randomness.</strong> A ChaCha20 generator is seeded from the stub's seed and mixed with the CPU's <code>RNDR</code> instruction when present. With neither source it refuses to produce output, so TLS never runs on a predictable key.</li>
+        <li id="platform"><strong>Platform.</strong> ACPI discovery reads MCFG (PCI config windows), MADT (cores, GIC, ITS), FADT (the PSCI conduit) and the Generic Event Device for the power button. PCI functions are enumerated through ECAM. The GICv3 distributor and the boot core's redistributor and timer are set up.</li>
+        <li id="app"><strong>Application.</strong> <code>quack_app_init</code>, defined in <code>quack-app</code>, creates the logger and counter registry, brings up the network card (ENA on EC2, virtio-net in QEMU), prepares the interrupt controller for the card's queues, and registers the executor hooks. See <a href="ena.html#bringup">ENA bring-up</a> and <a href="interrupts.html#bringup">interrupt bring-up</a>.</li>
+        <li><strong>Banner.</strong> The console prints the image version and the time since reset.</li>
+        <li><strong>Other cores.</strong> The boot core starts every other core listed in the MADT with PSCI <code>CPU_ON</code>, then runs its own executor. See <a href="kernel.html#executors">executors</a>.</li>
+      </ol>
+
+      <h2 id="secondary">Secondary cores</h2>
+      <p>A secondary core starts at <code>_secondary_start</code> with its dense core id as the PSCI context. It turns on the MMU with the page tables the boot core built, sets up its stack and per-core pointer, configures its redistributor and timer, and attaches its queue's interrupt. Its first task builds the core's network stack over its own queue pair and starts DHCP.</p>
+
+      <h2 id="shutdown">Shutdown</h2>
+      <p>Stopping or terminating an EC2 instance presses the virtual power button, which arrives as an ACPI Generic Event Device interrupt. QUACK then drains: the QUIC server stops accepting new handshakes, and the kernel powers off with PSCI <code>SYSTEM_OFF</code> once the open connections close or a grace period ends.</p>
+
+      <h2 id="faults">When boot fails</h2>
+      <p>Every step logs to the serial console, so a failed boot explains itself. Faults print the exception type with <code>ESR_EL1</code>, <code>FAR_EL1</code> and <code>ELR_EL1</code> and halt the core. <a href="../guides/observability.html#faults">Reading a fault report</a>.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="index.html"><span>Previous</span>Overview</a>
+        <a class="next" rel="next" href="kernel.html"><span>Next</span>Kernel and cores</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

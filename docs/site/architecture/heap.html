@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memory and heap · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html" aria-current="page">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>Memory and heap</h1>
+      <p class="lede">QUACK has one address space. All RAM is mapped at its physical address, and one heap serves Rust allocations, page requests from C code, and the DMA buffers of the network card. Each core keeps a small cache of free blocks in front of the heap, so the common allocation takes no shared lock.</p>
+      <dl class="facts">
+        <dt>Crates</dt><dd><code>quack-mem</code> (page tables, buddy allocator, caches, DMA), <code>quack-kernel</code> (<code>mm.rs</code>)</dd>
+        <dt>Block sizes</dt><dd>64&nbsp;B (order 0) doubling upward; orders 0 to 3 (64 to 512&nbsp;B) are cached per core</dd>
+        <dt>Related</dt><dd><a href="kernel.html#per-core">Per-core layout</a>, <a href="../performance.html#heap">heap benchmark</a></dd>
+      </dl>
+
+      <h2 id="mmu">Address space</h2>
+      <p>The kernel builds stage-1 page tables with a 4&nbsp;KiB granule and 48-bit addresses. RAM is identity mapped: a virtual address equals its physical address, which means DMA addresses need no translation. Permissions follow W^X:</p>
+      <ul>
+        <li><code>.text</code> is read and execute; <code>.rodata</code> is read-only.</li>
+        <li><code>.data</code>, <code>.bss</code>, the stacks and the heap are read and write, never executable. <code>SCTLR_EL1.WXN</code> is set as a second guard.</li>
+        <li>Device registers are mapped as device memory; the ENA low-latency queue window is mapped write-combining.</li>
+        <li>Everything else is unmapped, so a stray pointer faults instead of reading garbage.</li>
+      </ul>
+      <p>The page tables live in a pool carved from usable RAM and sized from the memory map. Secondary cores turn on their MMU with the same tables.</p>
+
+      <h2 id="layers">Allocation layers</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 340" role="img" aria-labelledby="heap-title heap-desc">
+          <title id="heap-title">Per-core caches in front of the buddy allocator</title>
+          <desc id="heap-desc">Rust allocations, C page requests and DMA buffers all reach one heap. Requests up to 512 bytes go to the calling core's cache, which has one free list per order. An empty list refills with a 4 KiB chunk from the buddy allocator; a list above its high watermark drains back to its low watermark. Larger requests take the buddy's ticket lock directly.</desc>
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5e574c"/></marker>
+          </defs>
+          <rect class="box green" x="20" y="14" width="250" height="40" rx="4"/><text class="label" x="32" y="39">Rust GlobalAlloc (Box, Vec, …)</text>
+          <rect class="box green" x="325" y="14" width="250" height="40" rx="4"/><text class="label" x="337" y="39">C pages (mmap, brk via the shim)</text>
+          <rect class="box green" x="630" y="14" width="250" height="40" rx="4"/><text class="label" x="642" y="39">DMA buffers (ENA rings, slots)</text>
+
+          <rect class="group" x="20" y="80" width="560" height="150" rx="6"/>
+          <text class="label" x="34" y="100">Core k cache (one per core, own lock, no contention)</text>
+          <rect class="box" x="34" y="112" width="124" height="54" rx="3"/><text class="title" x="44" y="134">64 B</text><text class="small" x="44" y="154">low 64, high 128</text>
+          <rect class="box" x="170" y="112" width="124" height="54" rx="3"/><text class="title" x="180" y="134">128 B</text><text class="small" x="180" y="154">low 32, high 64</text>
+          <rect class="box" x="306" y="112" width="124" height="54" rx="3"/><text class="title" x="316" y="134">256 B</text><text class="small" x="316" y="154">low 16, high 32</text>
+          <rect class="box" x="442" y="112" width="124" height="54" rx="3"/><text class="title" x="452" y="134">512 B</text><text class="small" x="452" y="154">low 8, high 16</text>
+          <text class="small" x="34" y="190">Allocation pops from the list for its size. Free pushes onto the</text>
+          <text class="small" x="34" y="206">freeing core's list. Blocks stay marked allocated in the buddy.</text>
+
+          <rect class="box blue" x="20" y="268" width="860" height="56" rx="4"/>
+          <text class="title" x="34" y="292">Buddy allocator</text>
+          <text class="small" x="34" y="311">all usable RAM, 64 B to large blocks, one FIFO ticket lock</text>
+
+          <path class="edge" d="M145,54 V78" marker-end="url(#ah)"/>
+          <text class="small" x="152" y="72">≤ 512 B</text>
+          <path class="edge" d="M270,44 H298 V74 H600 V266" marker-end="url(#ah)"/>
+          <text class="small" x="606" y="112">&gt; 512 B</text>
+          <path class="edge" d="M450,54 V66 H690 V266" marker-end="url(#ah)"/>
+          <path class="edge" d="M755,54 V266" marker-end="url(#ah)"/>
+          <path class="edge green" d="M140,266 V232" marker-end="url(#ah)"/>
+          <text class="small" x="148" y="252">refill: 4 KiB chunk</text>
+          <path class="edge warm" d="M440,232 V266" marker-end="url(#ah)"/>
+          <text class="small" x="448" y="252">drain: down to low</text>
+        </svg>
+        <figcaption>The four cached orders cover about 95% of allocations in the HTTP/3 benchmark. Each refill moves one 4&nbsp;KiB chunk and splits it outside the buddy lock.</figcaption>
+      </figure>
+
+      <h2 id="buddy">The buddy allocator</h2>
+      <p>The base allocator is a binary buddy allocator over every usable RAM region the firmware reported (up to 16 regions). Blocks are powers of two from 64&nbsp;B upward. Freeing a block merges it with its free neighbor ("buddy") of the same size, so large allocations keep working after long runs of small ones. One lock protects it: a FIFO ticket lock, so under contention every core gets its turn in order.</p>
+      <p>The same heap backs three clients: the Rust global allocator, anonymous page requests from the <a href="kernel.html#shim">syscall shim</a> (musl's <code>malloc</code>, BoringSSL), and the <code>DmaAllocator</code> that the <a href="ena.html">ENA driver</a> uses for rings and packet buffers. Identity mapping makes every block's address its DMA address.</p>
+
+      <h2 id="caches">Per-core caches</h2>
+      <p>An HTTP/3 request makes about 86 heap allocations, most of them small. With only the buddy lock, four busy cores spent most of their time waiting for it. The per-core caches, modeled on Linux's per-CPU page lists, take that traffic off the lock:</p>
+      <ul>
+        <li><strong>Lists per order.</strong> Each core has one free list for each of 64, 128, 256 and 512&nbsp;B, protected by a one-byte lock that only its own core takes in normal operation.</li>
+        <li><strong>Refill.</strong> When a list is empty, the core takes one 4&nbsp;KiB chunk from the buddy (halving down to a single block if memory is tight) and splits it after releasing the buddy lock. That fills the list to its low watermark.</li>
+        <li><strong>Drain.</strong> When a free pushes a list above its high watermark, the core returns blocks to the buddy until the list is back at the low watermark. The gap between the marks keeps a core from refilling and draining on alternating calls.</li>
+        <li><strong>Remote frees.</strong> A block freed on another core goes to the freeing core's cache. Blocks do not return to their origin; the drains keep the caches bounded.</li>
+        <li><strong>Delayed coalescing.</strong> A cached block stays marked as allocated in the buddy, so it is never merged while it sits in a cache.</li>
+      </ul>
+      <p>Cores that are not yet online (during early boot) and allocations larger than 512&nbsp;B go straight to the buddy. The caches hold at most about 100&nbsp;KiB across all cores in the measured runs.</p>
+
+      <h3 id="oom">Running out of memory</h3>
+      <p>Cached blocks are free memory that the buddy cannot see. So every failure path (a Rust allocation, a page request, a DMA allocation) first drains every core's cache back into the buddy and retries once. Only if that also fails does the allocation fail. A failed Rust allocation prints <code>oom size=… align=…</code> on the console and halts the core.</p>
+
+      <h3 id="rules">Safety rules</h3>
+      <p>The allocator must not be entered from an interrupt handler, and a core must not re-enter it while it holds a cache lock. If the kernel panics while a core is inside the allocator, the panic hook halts the core rather than printing through code that might allocate. Build with the <code>heap-checks</code> feature to check these rules and the integrity of every list operation at run time; a violation prints <code>*** FATAL: heap: ...</code> and halts. The QEMU smoke test enables it; production images do not need it.</p>
+
+      <h2 id="features">Build features</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Feature</th><th scope="col">Default</th><th scope="col">Effect</th></tr></thead>
+          <tbody>
+            <tr><td><code>heap-checks</code></td><td>off</td><td>Run-time checks of the interrupt, reentrancy and list-integrity rules. On in the QEMU smoke test.</td></tr>
+            <tr><td><code>heap-stats</code></td><td>off</td><td>Lock acquisitions, lock wait and hold time, remote frees, and allocation counts by order and size, per core. Costs 15 to 25% of throughput under load.</td></tr>
+            <tr><td><code>small-classes</code></td><td>off</td><td>Serves 16 and 32&nbsp;B requests from pieces of 64&nbsp;B blocks. Measured memory savings were negligible, so it stays off.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Set them with <code>QUACK_KERNEL_FEATURES</code>, for example <code>QUACK_KERNEL_FEATURES=heap-stats cargo xtask build</code>. The cache counters (hits, misses, refills, drains) are always on. See <a href="../guides/observability.html#heap">heap counters</a>.</p>
+
+      <h2 id="testing">Testing</h2>
+      <p>The allocator is plain Rust with no hardware dependency. Host tests include property tests against a model of the heap (every live block stays disjoint, every cached block returns to the buddy on drain, every failure path drains and retries) and multi-threaded stress tests that run real threads as cores.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="kernel.html"><span>Previous</span>Kernel and cores</a>
+        <a class="next" rel="next" href="interrupts.html"><span>Next</span>Interrupts</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

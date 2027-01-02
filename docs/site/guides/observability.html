@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Observability · QUACK guides</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="../architecture/index.html">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Guides">
+      <p>Guides</p>
+      <ol>
+        <li><a href="index.html">All guides</a></li>
+        <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="deploy.html">Deploy to EC2</a></li>
+        <li><a href="configuration.html">Configuration</a></li>
+        <li><a href="modules.html">Write a module</a></li>
+        <li><a href="observability.html" aria-current="page">Observability</a></li>
+      </ol>
+      <p>On this page</p>
+      <ul>
+        <li><a href="#console">Serial console</a></li>
+        <li><a href="#stats">Counters</a></li>
+        <li><a href="#irq">Interrupt counters</a></li>
+        <li><a href="#heap">Heap counters</a></li>
+        <li><a href="#faults">Fault reports</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Guides</p>
+      <h1>Observability</h1>
+      <p class="lede">A QUACK instance has no shell to log in to. It reports through two channels: the serial console, which carries boot progress, warnings and a heartbeat from every core, and the counters served as JSON at <code>/_quack/stats</code>.</p>
+
+      <h2 id="console">Serial console</h2>
+      <p>On EC2, read it with <code>aws ec2 get-console-output --instance-id i-... --latest --output text</code>. It shows:</p>
+      <ul>
+        <li>The PCI functions and ECAM windows found during boot.</li>
+        <li>Each ENA bring-up step, with the values read and the choices made (LLQ or host queues, queue counts and depths, the RSS hash and key). On failure it adds the register and admin queue state and a register dump.</li>
+        <li>The interrupt mode: <code>irq: mode interrupt</code>, or <code>irq: mode poll (&lt;reason&gt;)</code>, then one <code>irq: core N ...</code> line per core. <a href="../architecture/interrupts.html#modes">Reasons</a>.</li>
+        <li>The DHCP lease and the boot banner.</li>
+        <li>Every 10 seconds, a heartbeat per core:
+          <pre><code>core 2: polls 81234, net rx 512004 tx 498311, tcp 0; &lt;rx ring state&gt;; irq interrupt wakes 1203 spurious 0 rearms 1203/0 spin 880/323 sleeps 1190 wd 0 heap hit 99% cached 24K refill 12 drain 10</code></pre>
+          The <code>irq</code> part counts interrupt wake-ups, spurious interrupts, re-arms and races, spins that found work against spins that did not, sleeps, and watchdog wake-ups. The <code>heap</code> part is the core's cache hit rate, the bytes it holds, and its refills and drains.</li>
+      </ul>
+      <p>Non-error lines are rate-limited by <code>[log] lines_per_second</code>; lines dropped by the limit are counted in <code>log_dropped</code>.</p>
+
+      <h2 id="stats">Counters</h2>
+      <p>With the stats module mounted at <code>/_quack</code>, <code>GET /_quack/stats</code> returns every counter as one JSON object sorted by name:</p>
+      <pre><code>curl -sk https://your-host/_quack/stats | jq .</code></pre>
+      <p>Counters are totals since boot, so compare two snapshots to get rates. Global counters are summed over all cores; names starting with <code>core&lt;N&gt;_</code> belong to one core.</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th scope="col">Group</th><th scope="col">Counters</th></tr></thead>
+          <tbody>
+            <tr><td>ENA</td><td><code>ena_tx_frames</code>, <code>ena_rx_frames</code>, <code>ena_tx_dropped</code>, <code>ena_rx_dropped</code>, <code>ena_tx_errors</code>, <code>ena_rx_errors</code></td></tr>
+            <tr><td>Network stack</td><td><code>net_rx_frames</code>, <code>net_rx_accepted</code>, <code>net_rx_filtered</code>, <code>net_rx_dropped_*</code>, <code>net_tx_frames</code>, <code>net_tx_stalled</code>, <code>net_udp_rx_direct</code>, <code>net_udp_tx_direct</code>, <code>net_udp_{rx,tx}_{direct,buffered}_bytes</code></td></tr>
+            <tr><td>QUIC</td><td><code>quic_accepted</code>, <code>quic_refused</code>, <code>quic_retry_sent</code>, <code>quic_closed</code>, <code>quic_dropped</code>, <code>quic_requests</code>, <code>quic_h3_errors</code></td></tr>
+            <tr><td>TCP</td><td><code>tcp_accepted</code>, <code>tcp_refused</code>, <code>tcp_closed</code>, <code>tls_handshake_failed</code>, <code>http1_requests</code>, <code>http2_requests</code>, <code>http_tcp_errors</code></td></tr>
+            <tr><td>Idle and interrupts</td><td><code>irq_wakes</code>, <code>irq_spurious</code>, <code>irq_rearms</code>, <code>irq_rearm_races</code>, <code>irq_watchdog_hits</code>, <code>spin_turns</code>, <code>spin_hits</code>, <code>spin_misses</code>, <code>parks</code>, <code>sleeps</code>, <code>timer_wakes</code></td></tr>
+            <tr><td>Per core</td><td><code>core&lt;N&gt;_rx_frames</code>, <code>_tx_frames</code>, <code>_sleep_us</code>, <code>_irq_wakes</code>, <code>_spin_misses</code>, <code>_quic_requests</code></td></tr>
+            <tr><td>Heap gauges</td><td><code>heap_managed_bytes</code>, <code>heap_buddy_used_bytes</code>, <code>heap_peak_used_bytes</code>, <code>heap_cached_bytes</code>, <code>heap_pooled_bytes</code> (current values, updated once per second)</td></tr>
+            <tr><td>Logger</td><td><code>log_dropped</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Modules can add their own counters through <code>ModuleContext::stats</code>. See <a href="modules.html#code">Write a module</a>.</p>
+
+      <h3 id="load">Reading load per core</h3>
+      <p><code>core&lt;N&gt;_sleep_us</code> is the time a core spent asleep. Over an interval, one minus the change in <code>sleep_us</code> divided by the interval is the share of time the core was busy. Divide the change in busy time by the change in <code>core&lt;N&gt;_quic_requests</code> for microseconds of work per request.</p>
+
+      <h3 id="irq">Interrupt counters</h3>
+      <p>In interrupt mode, <code>irq_wakes</code> should track the packet rate at low load and fall behind it at high load, when cores poll without sleeping. A rising <code>irq_watchdog_hits</code> means timer wake-ups are finding work that no interrupt announced; enough of them in a row send a core back to poll mode with the reason <code>lost interrupts</code>.</p>
+
+      <h3 id="heap">Heap counters</h3>
+      <p>Each core publishes its cache counters as <code>core&lt;N&gt;_heap_hits</code>, <code>_heap_misses</code>, <code>_heap_refills</code>, <code>_heap_drains</code>, <code>_heap_direct_allocs</code> and <code>_heap_drain_all_blocks</code> (blocks recovered from all caches after an allocation failure; normally 0). Images built with <code>heap-stats</code> also publish lock acquisitions, contention, wait and hold time (<code>core&lt;N&gt;_heap_acquires</code>, <code>_heap_wait_ns</code>, <code>_heap_hold_ns</code>, ...), remote frees, and allocation counts by block order and size (<code>core&lt;N&gt;_heap_alloc_o0</code> and so on). <a href="../architecture/heap.html">How the heap works</a>.</p>
+
+      <h2 id="faults">Fault reports</h2>
+      <p>An unrecoverable CPU exception prints the fault type and three registers, then halts the core:</p>
+      <ul>
+        <li><code>ESR_EL1</code>: the exception syndrome (what kind of fault).</li>
+        <li><code>FAR_EL1</code>: the faulting address, for memory faults.</li>
+        <li><code>ELR_EL1</code>: the address of the faulting instruction.</li>
+      </ul>
+      <p>To map <code>ELR_EL1</code> to source, disassemble the kernel ELF from the same build. The pinned toolchain's <code>llvm-tools</code> component includes <code>llvm-objdump</code>, though it is not on <code>PATH</code>:</p>
+      <pre><code>OBJDUMP="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-objdump"
+"$OBJDUMP" -d -C -l --start-address=&lt;ELR-0x40&gt; --stop-address=&lt;ELR+0x20&gt; \
+  target/aarch64-unknown-linux-musl/release/quack-kernel</code></pre>
+      <p>The ELF must come from the build that produced the image, since <code>BOOTAA64.EFI</code> embeds it and a rebuild moves addresses. Panics print their message and location; a panic in a handler ends only that request, and a panic in kernel code halts the core. Heap rule violations (with <code>heap-checks</code>) print <code>*** FATAL: heap: ...</code>.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="modules.html"><span>Previous</span>Write a module</a>
+        <a class="next" rel="next" href="../performance.html"><span>Next</span>Performance</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ENA driver · QUACK architecture</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="../index.html">QUACK <span>QUIC Unikernel Application</span></a>
+      <nav aria-label="Site">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Architecture</a>
+        <a href="../performance.html">Performance</a>
+        <a href="../guides/index.html">Guides</a>
+        <a href="https://github.com/danscofield/quack">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <nav class="side" aria-label="Architecture">
+      <p>Architecture</p>
+      <ol>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="boot.html">Boot</a></li>
+        <li><a href="kernel.html">Kernel and cores</a></li>
+        <li><a href="heap.html">Memory and heap</a></li>
+        <li><a href="interrupts.html">Interrupts</a></li>
+        <li><a href="ena.html" aria-current="page">ENA driver</a></li>
+        <li><a href="net.html">Network stack</a></li>
+        <li><a href="http3.html">HTTP/3 server</a></li>
+        <li><a href="https.html">HTTPS over TCP</a></li>
+        <li><a href="modules.html">Service modules</a></li>
+      </ol>
+      <p>Elsewhere</p>
+      <ul>
+        <li><a href="../performance.html">Performance</a></li>
+        <li><a href="../guides/index.html">Guides</a></li>
+      </ul>
+    </nav>
+
+    <main id="content" class="doc">
+      <p class="kicker">Architecture</p>
+      <h1>ENA driver</h1>
+      <p class="lede">The Elastic Network Adapter (ENA) is the network card of every current EC2 instance. QUACK's driver brings it up over PCI, creates one transmit and receive queue pair per core, and asks the card to spread flows across them.</p>
+      <dl class="facts">
+        <dt>Crate</dt><dd><code>quack-ena</code>, with the platform glue in <code>quack-kernel/src/nic.rs</code></dd>
+        <dt>Reference</dt><dd>Register and descriptor layouts follow Amazon's Linux driver (<code>amzn-drivers</code>, <code>ena_com</code>)</dd>
+        <dt>Related</dt><dd><a href="interrupts.html">Interrupts</a>, <a href="net.html">Network stack</a>, <a href="heap.html#buddy">DMA memory</a></dd>
+      </dl>
+
+      <h2 id="bringup">Bring-up</h2>
+      <p>The kernel finds the ENA function during PCI enumeration. The driver then runs a fixed sequence of steps. Every wait has a timeout taken from the card's capability register, and a timeout names the step that was in progress, so a failed bring-up says exactly where it stopped.</p>
+      <ol>
+        <li><strong>Probe and reset.</strong> Read the version and capability registers, reset the device, and wait for it to become ready.</li>
+        <li><strong>Admin queue.</strong> Create the admin submission and completion queues and the asynchronous event queue. Admin commands are 64-byte entries; the driver issues one at a time and polls for its completion's phase bit.</li>
+        <li><strong>Features.</strong> Send the host information, read the device attributes (MAC address, maximum MTU, queue limits, offloads), and set the MTU.</li>
+        <li><strong>Low-latency queues.</strong> Negotiate LLQ placement if the card offers it: transmit descriptors and the start of each packet are written straight into device memory (BAR2). If LLQ is missing or rejected, the driver uses host-memory queues and continues.</li>
+        <li><strong>MSI-X.</strong> Program one vector for the admin queue and one per I/O queue. With interrupts on, the vectors point at the ITS; see <a href="interrupts.html#bringup">interrupt bring-up</a>.</li>
+        <li><strong>RSS hash.</strong> Select the Toeplitz hash and set the hash key when the card allows it. The console logs the key in use.</li>
+        <li><strong>Queues.</strong> Create the completion and submission queues for each pair, then post every receive buffer.</li>
+        <li><strong>RSS table.</strong> Fill the indirection table so hash buckets map to the receive queues in turn. If the card does not allow it, it keeps its own spreading.</li>
+      </ol>
+      <p>The number of queue pairs is the smaller of the core count and the card's limit. A c7g.xlarge, for example, gets four pairs for four cores.</p>
+
+      <h2 id="rings">Queues and buffers</h2>
+      <figure class="diagram">
+        <svg viewBox="0 0 900 270" role="img" aria-labelledby="q-title q-desc">
+          <title id="q-title">One ENA queue pair</title>
+          <desc id="q-desc">Each core owns one queue pair. The receive side has a submission queue of posted buffers and a completion queue of received frames. The transmit side has a submission queue of frames to send and a completion queue of finished sends. With LLQ, the descriptor and the start of the frame are written into device memory; the rest is read by DMA from the host slot.</desc>
+          <defs>
+            <marker id="aq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5e574c"/></marker>
+          </defs>
+          <rect class="group" x="10" y="10" width="420" height="250" rx="6"/>
+          <text class="title" x="24" y="34">Receive</text>
+          <rect class="box" x="24" y="50" width="190" height="40" rx="3"/><text class="small" x="34" y="74">RX submission queue (buffers)</text>
+          <rect class="box" x="226" y="50" width="190" height="40" rx="3"/><text class="small" x="236" y="74">RX completion queue</text>
+          <rect class="box green" x="24" y="120" width="392" height="50" rx="3"/><text class="small" x="34" y="142">RX buffer pool (DMA memory), every buffer posted at creation</text><text class="small" x="34" y="160">completed frame is handed to the stack, then re-posted</text>
+          <text class="small" x="24" y="200">card writes frame → completion → poll_rx → stack →</text>
+          <text class="small" x="24" y="216">re-post the same buffer → one doorbell per batch</text>
+          <path class="edge" d="M120,90 V118" marker-end="url(#aq)"/>
+          <path class="edge" d="M320,118 V92" marker-end="url(#aq)"/>
+
+          <rect class="group" x="470" y="10" width="420" height="250" rx="6"/>
+          <text class="title" x="484" y="34">Transmit</text>
+          <rect class="box" x="484" y="50" width="190" height="40" rx="3"/><text class="small" x="494" y="74">TX submission queue</text>
+          <rect class="box" x="686" y="50" width="190" height="40" rx="3"/><text class="small" x="696" y="74">TX completion queue</text>
+          <rect class="box warm" x="484" y="120" width="190" height="50" rx="3"/><text class="small" x="494" y="142">LLQ entry in BAR2:</text><text class="small" x="494" y="160">descriptor + frame prefix</text>
+          <rect class="box green" x="686" y="120" width="190" height="50" rx="3"/><text class="small" x="696" y="142">TX slot pool (DMA):</text><text class="small" x="696" y="160">rest of the frame</text>
+          <text class="small" x="484" y="200">reserve slot → stack and quiche fill it in place →</text>
+          <text class="small" x="484" y="216">write entry → doorbell → completion frees the slot</text>
+          <path class="edge" d="M580,90 V118" marker-end="url(#aq)"/>
+          <path class="edge" d="M674,145 H684" marker-end="url(#aq)"/>
+        </svg>
+        <figcaption>Ring indices are free-running counters whose low bits index the ring and whose next bit is the phase, as in the Linux driver.</figcaption>
+      </figure>
+
+      <h3 id="rx">Receive</h3>
+      <p>Every receive buffer is posted when the queue is created. When the core polls, each completed frame is handed to the <a href="net.html">network stack</a> as a slice of the buffer the card wrote. The stack finishes with it during the call (decrypting a QUIC packet in place, or copying it into smoltcp), the driver re-posts the same buffer, and it rings the doorbell once per batch. Frames that report checksum errors are dropped and counted.</p>
+
+      <h3 id="tx">Transmit</h3>
+      <p>Transmitting starts with a reservation: the stack asks for a slot, and the caller writes the frame into it. Each frame uses one submission entry and one slot until its completion arrives. With host-memory queues the card reads the whole frame by DMA. With LLQ, the driver writes the descriptor and the frame's first bytes into the device's memory and the card reads the rest by DMA; a frame small enough to fit in the LLQ entry is built directly in it. The LLQ path follows the Linux driver's metadata and burst rules.</p>
+
+      <h2 id="rss">Receive-side scaling</h2>
+      <p>RSS is what makes the shared-nothing design work. The card hashes each packet's addresses and ports, uses the hash to pick an indirection-table entry, and delivers the packet to that entry's queue. All packets of one UDP or TCP flow land on the same queue, so on the same core. In the benchmarks, the measured spread of flows across queues was even; at 512 and 768 connections the four cores of a c7g.xlarge served requests within 2% of each other.</p>
+      <p>On EC2 the hash fields themselves are fixed by the card. QUIC clients that use many source ports spread well; a single connection always lands on one core.</p>
+
+      <h2 id="testing">Software device model</h2>
+      <p>The driver talks to hardware only through a <code>Hal</code> trait (register access, DMA memory, the clock and barriers). <code>MockHal</code> implements that trait as a software ENA: the register block, the admin queue with phase bits, the negotiated features, host-memory queue pairs and a virtual clock. It can stop responding at any bring-up step and inject admin, transmit and receive errors. Host tests run the whole driver, including the packet path, against it.</p>
+
+      <h2 id="counters">Counters</h2>
+      <p>The driver counts <code>ena_tx_frames</code>, <code>ena_rx_frames</code>, <code>ena_tx_dropped</code>, <code>ena_rx_dropped</code>, <code>ena_tx_errors</code> and <code>ena_rx_errors</code>, and each core's heartbeat line on the console shows its receive ring state. See <a href="../guides/observability.html">Observability</a>.</p>
+
+      <nav class="pager" aria-label="Pages">
+        <a class="prev" rel="prev" href="interrupts.html"><span>Previous</span>Interrupts</a>
+        <a class="next" rel="next" href="net.html"><span>Next</span>Network stack</a>
+      </nav>
+    </main>
+  </div>
+
+  <footer class="wrap">
+    <p>QUACK is licensed under either of MIT or Apache-2.0, at your option. Source on <a href="https://github.com/danscofield/quack">GitHub</a>.</p>
+  </footer>
+</body>
+</html>
